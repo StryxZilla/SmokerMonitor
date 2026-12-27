@@ -2,7 +2,44 @@ const $=s=>document.querySelector(s), view=$('section'), modal=$('dialog'), form
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
 let chartSource='signals'
 try{chartSource=localStorage.getItem('ember.chartSource')||'signals'}catch{}
-function sourceButtons(){
+// Estimate from measured heat only. Channel 8 is a setpoint, never a sensor.
+function measuredHeat(g,now){
+ if(!g||!['Connected','Simulated'].includes(g.status)||!Array.isArray(g.rows)||!Number.isFinite(g.t)||now-g.t>90||g.t>now+10)return null
+ const usable=g.rows.filter(r=>[5,6,7].includes(r.n)&&Number.isFinite(r.v)&&r.v>0&&r.v<=(r.n===5?650:525)&&now-(r.t??g.t)<=90&&(r.t??g.t)<=now+10)
+ const probes=usable.filter(r=>r.n!==5)
+ const selected=probes.length?probes:usable
+ if(!selected.length)return null
+ return {temp:selected.reduce((s,r)=>s+r.v,0)/selected.length,ids:selected.map(r=>r.n)}
+}
+function heatForecast(rate,current,target,first,heat,history,start,now){
+ if(!target||current>=target||rate<.08)return null
+ if(!heat)return {minutes:(target-current)/rate,source:'Signals'}
+ // Fit a first-order warming curve to the recent meat and chamber readings.
+ // Hold the recent chamber temperature constant for the projection.
+ const rows=history.filter(([n,t])=>heat.ids.includes(n)&&t>=start&&t<=now)
+ const mean=(values)=>values.reduce((a,b)=>a+b,0)/values.length
+ const perSensor=heat.ids.map(n=>rows.filter(r=>r[0]===n))
+ if(perSensor.some(points=>points.length<3||points[0][1]>start+90||now-points.at(-1)[1]>90||points.some((r,i)=>i&&r[1]-points[i-1][1]>90))){
+  return {minutes:(target-current)/rate,source:'Signals'}
+ }
+ const ambient=mean(perSensor.map(points=>mean(points.map(r=>r[2]))))
+ const recent=mean(perSensor.map(points=>mean(points.filter(r=>now-r[1]<=90).map(r=>r[2]))))
+ const chamber=(recent+heat.temp)/2
+ const gap=ambient-(current+first)/2
+ if(gap<5||chamber<=target)return {minutes:Infinity,source:'GMG'}
+ const minutes=gap/rate*Math.log((chamber-current)/(chamber-target))
+ return {minutes,source:'GMG'}
+}
+function grillNotice(g){
+ return g?.status==='Off or cooling'?'Off or cooling':g?.status==='Stale'?'Readings stale':g?.status==='Adapter not installed'?'Not configured':g?.status==='Simulated off'?'Off in demo':'No live readings'
+}
+function sourceButtons(hasGrill=true){
+ if(tab==='Live'&&!measuredHeat(state.grill,state.now)){
+  const unavailable=hasGrill?'':' disabled'
+  const selected=hasGrill?chartSource:'signals'
+  return '<div class="switch offlineSwitch">'+btn('signals','Signals',selected==='signals'?'selected':'')+
+   ['grill','both'].map((k,i)=>'<button data-a="'+k+'" class="dim '+(selected===k?'selected':'')+'"'+unavailable+'>'+(i?'Both':'GMG')+'<small>'+(hasGrill?'History only':'Offline')+'</small></button>').join('')+'</div>'
+ }
  return '<div class="switch">'+[['signals','Signals'],['grill','GMG'],['both','Both']].map(([key,label])=>btn(key,label,chartSource===key?'selected':'')).join('')+'</div>'
 }
 function sensor(n){
@@ -11,8 +48,7 @@ function sensor(n){
  return ['GMG pit','GMG probe 1','GMG probe 2','GMG setpoint'][n-5]+(pos?' · '+pos:'')
 }
 function grillStrip(g){
- if(!g)return ''
- if(!g.rows.length)return '<p class="offline">GMG · '+esc(g.status)+'</p>'
+ if(!measuredHeat(g,state.now))return '<article class="pitIdle"><b>GMG</b><span>'+grillNotice(g)+(state.rows.some(r=>r.v!=null)?' · Signals only':'')+'</span></article>'
  const reading=n=>{const v=g.rows.find(r=>r.n===n)?.v;return v==null?'—':v+'°'}
  return '<article class="pit"><div><small>GMG pit · °F</small><b>'+reading(5)+'</b><small>Set to '+reading(8)+'</small></div><div class="ambient">'+[6,7].map(n=>'<div><span>'+esc(state.positions?.[n-6]||'Probe '+(n-5))+'</span><b>'+reading(n)+'</b></div>').join('')+'</div></article>'
 }
@@ -38,10 +74,11 @@ function graph(lines,events=[],compare=false){
  canvas.width=w*2;canvas.height=h*2;ctx.scale(2,2)
  const all=lines.flatMap(l=>l.points)
  if(!all.length){$('#hover').textContent='No readings for this selection';canvas.hidden=true;return}
- const end=Math.max(60,...lines.map(l=>l.points.at(-1)?.[1]||0))
+ const end=Math.max(60,tab==='Live'&&cook?state.now-cook.start:0,...lines.map(l=>l.points.at(-1)?.[1]||0))
  const begin=range&&!compare?Math.max(0,end-range):0
  let lo=Infinity,hi=-Infinity
  for(const [,t,v] of all)if(t>=begin){lo=Math.min(lo,v);hi=Math.max(hi,v)}
+ if(!Number.isFinite(lo)){canvas.hidden=true;$('#hover').textContent='No readings in this window';return}
  lo=Math.floor(lo/25)*25;hi=Math.ceil((hi+1)/25)*25
  const x=t=>42+(w-66)*(t-begin)/(end-begin),y=v=>h-30-(h-55)*(v-lo)/(hi-lo)
  ctx.font='12px system-ui';ctx.fillStyle='#647367'
@@ -91,25 +128,31 @@ function chart(lines,compare=false){
  const latest=Math.max(...lines.map(l=>l.points.at(-1)?.[1]??0))
  const legend=compare?'':'<div class="traces">'+lines.map(l=>{
   const label=l.n<5?l.label:['GMG pit','GMG 1','GMG 2','Setpoint'][l.n-5]
-  return '<div title="'+esc(l.label)+'"><span><i class="'+(l.n===8?'dash':'dot')+'" style="color:'+l.color+';background:'+l.color+'"></i>'+esc(label)+'</span><output>'+(latest-l.points.at(-1)[1]<90?l.points.at(-1)[2].toFixed(1)+'°':'—')+'</output></div>'
+  const offline=tab==='Live'&&l.n>=5&&!measuredHeat(state.grill,state.now)
+  return '<div class="'+(offline?'dim':'')+'" title="'+esc(l.label)+'"><span><i class="'+(l.n===8?'dash':'dot')+'" style="color:'+l.color+';background:'+l.color+'"></i>'+esc(label)+'</span><output>'+(!offline&&latest-l.points.at(-1)[1]<90?l.points.at(-1)[2].toFixed(1)+'°':'—')+'</output></div>'
  }).join('')+'</div>'
  return panel(compare?'Elapsed time · °F':'Temperature',legend+'<canvas aria-label="Temperature history"></canvas><div id=hover>Drag to inspect · °F</div>',compare?'':'<select id=range aria-label="Time range">'+[0,3600,1800].map((v,i)=>'<option value='+v+(range===v?' selected':'')+'>'+['Full cook','Last hour','Last 30 min'][i]+'</option>').join('')+'</select>')
 }
 function card(r){
  const [target,high,low]=cook?.info.targets?.[r.n]||[],v=r.v,col=colors[r.n-1]
- let trend='Calculating…',eta='Set target',pts=cook?series(detail,cook,r.n):[]
+ let basis='',trend='Calculating…',eta='Set target',pts=cook?series(detail,cook,r.n):[]
  pts=pts.filter(p=>p[1]>=pts.at(-1)[1]-600)
  for(let j=pts.length-1;j>0;j--)if(pts[j][1]-pts[j-1][1]>120){pts=pts.slice(j);break}
  if(v!=null&&pts.length>=3&&pts.at(-1)[1]-pts[0][1]>=180&&pts.every((p,i)=>!i||p[1]-pts[i-1][1]<=120)){
   let rate=60*(v-pts[0][2])/(pts.at(-1)[1]-pts[0][1])
   trend=(rate>0?'+':'')+rate.toFixed(2)+'°/min'
-  let m=(target-v)/rate
-  if(target)eta=v>=target?'Target reached':rate<.08||m>720?'ETA uncertain':clock(state.now+m*45)+' – '+clock(state.now+m*75)
- }else if(target)eta='ETA pending'
- const alert=v!=null&&(r.alarm||(high!=null&&v>=high)||(low!=null&&v<=low))
+  const isPit=/\b(pit|ambient|grill|chamber|smoker|air)\b/i.test(r.label)
+  const forecast=heatForecast(rate,v,target,pts[0][2],isPit?null:measuredHeat(state.grill,state.now),detail.points,cook.start+pts[0][1],state.now)
+  if(target){
+   const m=forecast?.minutes
+   eta=v>=target?'Target reached':isPit?'Below target':!Number.isFinite(m)||m>720?'ETA uncertain':clock(state.now+m*45)+' – '+clock(state.now+m*75)
+   if(!isPit&&forecast)basis=forecast.source
+  }
+ }else if(target)eta=v!=null&&v>=target?'Target reached':'ETA pending'
+  const alert=v!=null&&(r.alarm||(high!=null&&v>=high)||(low!=null&&v<=low))
  const name=esc(r.label)
  if(v==null)return '<div class="inactive"><span>CH '+r.n+' · '+name+'</span><span>'+esc(r.status==='NO PROBE'?'Disconnected':r.status)+'</span></div>'
- return '<div class="reading'+(alert?' alert':'')+'"><div class="probe"><b>'+dot(r.n-1)+name+'</b><small>CH '+r.n+(target?' · Target '+target+'°':'')+'</small></div><div class="measure"><b>'+v.toFixed(1)+'°</b><small>'+trend+'</small></div>'+
+ return '<div class="reading'+(alert?' alert':'')+'"><div class="probe"><b>'+dot(r.n-1)+name+'</b><small>CH '+r.n+(target?' · '+target+'° target':'')+(basis==='GMG'?' · GMG':'')+'</small></div><div class="measure"><b>'+v.toFixed(1)+'°</b><small>'+trend+'</small></div>'+
  (target?'<div class="progress"><i style="background:'+col+';width:'+Math.max(0,Math.min(100,v/target*100))+'%"></i></div><small class="eta">'+(eta.includes(' – ')?'Est. '+eta:eta)+'</small>':'')+'</div>'
 }
 
@@ -158,7 +201,7 @@ function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals){
    paginate(stage)
   }
  }else if(pane==='Chart'){
-  stage.innerHTML=(hasGrill&&hasSignals?sourceButtons():'')+chart(lines)
+  stage.innerHTML=(hasSignals&&(hasGrill||live)?sourceButtons(hasGrill):'')+chart(lines)
   graph(lines,detail.events.map(e=>({...e,t:e.t-c.start})))
  }else{
   stage.classList.add('pages')
@@ -243,7 +286,7 @@ function formPages(){
 
 function renderCook(live){
  const c=cook,i=c?.info,rows=state.rows
- const hasGrill=!!detail?.points.some(p=>p[0]>4)
+ const hasGrill=!!detail?.points.some(p=>p[0]>=5&&p[0]<=7)
  const hasSignals=!!detail?.points.some(p=>p[0]<=4)
  const source=!hasGrill?'signals':!hasSignals?'grill':chartSource
  const channels=source==='both'?[1,2,3,4,5,6,7,8]:source==='grill'?[5,6,7,8]:[1,2,3,4]
@@ -262,7 +305,7 @@ function renderCook(live){
  }else{
   view.innerHTML=btn('back','← Journal','link')+heading(i.title,date(c.start)+' · '+clock(c.start)+' · '+duration(c.stop-c.start)+(i.partial?' · Partial record':''),btn('edit','Edit & rate','primary')+btn('export','Export JSON'))
  }
- if(c&&hasGrill&&hasSignals)view.innerHTML+=sourceButtons()
+ if(c&&hasSignals&&(hasGrill||live))view.innerHTML+=sourceButtons(hasGrill)
  if(!c)return
  if(i.mirror){
  let old=state.cooks.find(x=>x.id===i.mirror)
@@ -383,7 +426,7 @@ document.onclick=e=>{
  }
  if(a.startsWith('inspect')){
   const r=state.rows.find(x=>x.n===+a.slice(7))
-  return dialog('Channel '+r.n,card(r)+'<p>'+esc(r.status)+' · '+(r.t?clock(r.t):'No reading')+'</p><small>Estimated times use recent trends. Keep native alarms enabled.</small>')
+  return dialog('Channel '+r.n,card(r)+'<p>'+esc(r.status)+' · '+(r.t?clock(r.t):'No reading')+'</p><small>'+(measuredHeat(state.grill,state.now)?'GMG estimates use the measured cook-space temperature and recent heating rate.':'Estimates use the recent Signals heating rate.')+' Keep native alarms enabled.</small>')
  }
  if(a==='menu')return dialog('Cook options','<div class="menu">'+btn('apply','Pick cook')+btn('edit','Edit cook details')+btn('end','Finish cook','finish')+'</div>')
  if(b.closest('.menu'))modal.close()
@@ -451,7 +494,7 @@ document.onclick=e=>{
  if(a==='event')dialog('Add event','<select name=kind aria-label="Event type">'+['Wrap','Sear','Rest','Smoker setting','Flip','Pull','Transport','Slice','Spritz','Note'].map(x=>'<option>'+x+'</option>').join('')+'</select><select name=n aria-label="Event channel"><option value=0>Entire cook</option>'+[1,2,3,4].map(n=>'<option value='+n+'>CH '+n+'</option>').join('')+'</select>'+input('note','Details or new setting'),async d=>{await post({n:d.n,note:d.kind+(d.note?' · '+d.note:'')})})
  if(a.startsWith('probe')){
  let n=+a.slice(5),r=state.rows.find(r=>r.n===n),targets={...i?.targets}
- dialog('Channel '+n,'<p>'+esc(r.status)+' · '+(r.t?date(r.t)+' '+clock(r.t):'No telemetry')+'</p><small>Native limits · '+(r.low??'—')+' / '+(r.high??'—')+' °F</small>'+(id?['Target °F','Alert at or above °F','Alert at or below °F'].map((l,j)=>input('x'+j,l,targets[n]?.[j],'number')).join('')+'<small>Visual alerts while open. Blank disables a threshold. ETA uses the last 10 minutes and a ±25% time window.</small>':'<p>Start a cook to set alerts.</p>'),id?async d=>{targets[n]=Object.values(d).map(x=>x===''?null:+x);await post({action:'save',info:{targets}})}:null)
+ dialog('Channel '+n,'<p>'+esc(r.status)+' · '+(r.t?date(r.t)+' '+clock(r.t):'No telemetry')+'</p><small>Native limits · '+(r.low??'—')+' / '+(r.high??'—')+' °F</small>'+(id?['Target °F','Alert at or above °F','Alert at or below °F'].map((l,j)=>input('x'+j,l,targets[n]?.[j],'number')).join('')+'<small>Visual alerts while open. Blank disables a threshold. ETA uses recent heating and measured GMG heat when available. The ±25% window is approximate.</small>':'<p>Start a cook to set alerts.</p>'),id?async d=>{targets[n]=Object.values(d).map(x=>x===''?null:+x);await post({action:'save',info:{targets}})}:null)
  }
  if(a==='import')dialog('Import archive','<p>CSV with a header, ISO timestamp including offset, then 1–4 channel columns in °F. Leave missing values blank.</p>'+input('title','Cook name')+'<input name=file required type=file accept=".csv">',async d=>{chosen=await post({title:d.title,csv:await d.file.text()});return 'Detail'})
  if(a==='export'){
