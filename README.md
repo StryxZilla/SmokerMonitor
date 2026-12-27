@@ -53,3 +53,15 @@ Switch graphs on Live or in a journal entry. Compare shows session duration and 
 
 
 GMG availability is checked independently. Off, unreachable or stale readings dim the panel. Recorded traces remain available for inspection. On the public demo only, use Settings → GMG → Simulate GMG offline to try this. Run `node test_forecast.cjs` for the estimation checks.
+
+## Windows home Wi-Fi test
+
+Use **Start-Live.cmd** on the host PC. Close any running demo on port 8787 first. The launcher needs Python 3.11+ with Tk and installs segno 1.6.6 and gmg-local 0.3.1 into the ignored data/vendor folder on first use. The desktop window is the only place to enter the ThermoWorks key. The program keeps it in process memory. Avoid saving it in files or browser storage.
+
+1. Power up Signals, connect a probe and check that it is transmitting. Confirm that your account allows the polling budget above. Select Connect Signals and wait for the account check plus the 22-second delay before the device request.
+2. Open the PC dashboard. Confirm the channel numbers, current temperatures, freshness and unplugged states against Signals. The GMG need not be running. Use an unplugged probe test before relying on the journal.
+3. Optional phone access starts when you select Show iPhone pairing code. Use only on a trusted home Wi-Fi network. This test uses **unencrypted HTTP** and a per-run one-time link to pair one browser. A paired browser can read and edit the entire live journal. Keep the code private. No port forwarding, remote access, Tailscale or public hosting is required. The listener binds the chosen private IPv4 address on TCP 8788 and permits only the same /24 segment. Pair in Safari and leave the host awake. Generating a new code invalidates the previous browser. Closing the app stops both listeners. For permanent deployment use authenticated HTTPS.
+4. If Safari cannot reach the PC, check that both devices are on the same non-guest network, have matching first three IPv4 components, and the PC address shown is its Wi-Fi adapter. A Windows firewall prompt may require allowing Python on the private home network. Never disable the firewall. An administrator can restrict inbound access to the specific Python executable, TCP 8788, the private Wi-Fi interface and the iPhone's private IP. An unpaired visit to the displayed address with http:// should return a pairing message. A timeout before that message points to routing or firewall restrictions.
+5. To move to another host, stop the desktop collector, back up live.db and its matching sidecars together, and verify an offline restore. Keep only one collector running against the account.
+
+Journal → Gallery browses photos by cook. Tap a photo for a larger view or its title to see notes. The standalone GitHub Pages simulation stores changes in that browser only. It never synchronizes to the private journal. Pick cook or Plan next offers independent probe targets and a planning-only smoker goal. Selected benchmarks supply defaults. Probe and smoker targets never write to the hardware, and custom alert limits stay separate.
