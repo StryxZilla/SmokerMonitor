@@ -24,11 +24,93 @@ const btn=(a,l,p='')=>'<button type=button class="'+p+'" data-a="'+a+'">'+l+'</b
 const heading=(title,sub,actions='')=>'<div class=row><div><h1>'+esc(title)+'</h1><small>'+esc(sub)+'</small></div><div class=actions>'+actions+'</div></div>'
 const panel=(title,content,action='')=>'<article class=panel><div class=row><h2>'+esc(title)+'</h2>'+action+'</div>'+content+'</article>'
 let state,tab='Live',cook,detail,chosen,query='',pair=[],channel=1,range=0,seq=0
-async function api(path,body){
- const res=await fetch(path,body?{method:'POST',headers:{'X-Journal':'1'},body:JSON.stringify(body)}:{})
- if(!res.ok)throw Error('Could not save. Check the fields, duplicate imports and connection.')
- return res.json()
+// Standalone synthetic demo. No network requests to the journal or devices.
+const demoKey='ember-smokermonitor-v1'
+function sample(t,c){
+ const m=(t-c.start)/60,pit=c.setting+5*Math.sin(.48*m)-23*Math.exp(-(((m-53)/2)**2))
+ return [44+150*(1-Math.exp(-m*c.speed/100)),40+153*(1-Math.exp(-m*c.speed/128)),pit+Math.sin(m)*3,null,pit,pit-7+3*Math.cos(m*.41),pit+6+4*Math.sin(m*.33),c.setting].map(v=>v==null?null:Math.round(v*10)/10)
 }
+function newCook(id,start,info,stop=null){
+ return {id,start,stop,info,setting:230,speed:1,events:[],photos:[]}
+}
+function seedDemo(now){
+ const cooks=['Sunday brisket','Pepper crust brisket','Oak smoked brisket'].map((title,k)=>{
+ const start=now-[0,3,7][k]*86400-5760
+ const c=newCook(3-k,start,{title,protein:'Beef',cut:'Brisket',meat:'Beef brisket · 9 lb',recipe:'Black pepper, kosher salt and oak pellets',equipment:'GMG pellet smoker',targets:{1:[165,160,null],2:[165,160,null],3:[230,265,200]},rating:[null,4,5][k],notes:k?'Juicy flat, crisp bark.':''},k?start+14400:null)
+ c.setting=[230,245,220][k];c.speed=[1,1.12,.9][k]
+ c.events.push({t:start+3180,n:0,note:'Spritz · apple cider'})
+ return c
+ })
+ return {cooks,positions:['',''],minutes:30,plan:null}
+}
+function historyPoints(c,now){
+ if(c.points)return c.points
+ const points=[],end=c.stop||now
+ const step=Math.max(30,Math.ceil((end-c.start)/3000))
+ for(let t=c.start;t<=end;t+=step)sample(t,c).forEach((v,i)=>{if(v!=null)points.push([i+1,t,v])})
+ return points
+}
+let demo
+async function api(path,b){
+ const now=Math.floor(Date.now()/1000)
+ if(!demo){
+  try{demo=JSON.parse(localStorage.getItem(demoKey))}catch{}
+  if(!demo){demo=seedDemo(now);try{localStorage.setItem(demoKey,JSON.stringify(demo))}catch{}}
+ }
+ const active=demo.cooks.find(c=>!c.stop)
+ if(path==='/state'){
+  const temps=active?sample(now,active):[]
+  const rows=['Flat','Point','Pit','Spare'].map((label,i)=>({label,n:i+1,t:now,v:temps[i]??null,status:temps[i]==null?'NO PROBE':'Live',high:[165,165,265,null][i]}))
+  const grill={status:'Simulated',rows:temps.slice(4).map((v,i)=>({n:i+5,v}))}
+  return {mode:'demo',now,seen:now,grill,rows,minutes:demo.minutes,positions:demo.positions,plan:demo.plan,cooks:demo.cooks.map(({id,start,stop,info})=>({id,start,stop,info}))}
+ }
+ if(path.startsWith('/cook/')){
+  const c=demo.cooks.find(x=>x.id===+path.slice(6))
+  return {points:historyPoints(c,now),events:c.events,photos:c.photos}
+ }
+ const next=JSON.parse(JSON.stringify(demo)),c=next.cooks.find(x=>x.id===b.id)
+ let id=Math.max(0,...next.cooks.map(x=>x.id))+1
+ switch(b.action){
+ case 'delay': next.minutes=Number(b.minutes);break
+ case 'positions':next.positions=[b.one,b.two];break
+ case 'start':
+  if(active)throw Error('A cook is already recording.')
+  next.cooks.unshift(newCook(id,now,{...next.plan,title:b.title}));next.plan=null;break
+ case 'plan':{
+  const old=next.cooks.find(x=>x.id===+b.copy)
+  const plan={title:b.title,protein:b.protein,cut:b.cut,meat:b.meat}
+  if(old)Object.assign(plan,{mirror:old.id,targets:old.info.targets,equipment:old.info.equipment,recipe:old.info.recipe})
+  if(b.current)Object.assign(next.cooks.find(x=>x.id===b.current).info,plan)
+  else next.plan=plan
+  break
+ }
+ case 'event':c.events.unshift({n:Number(b.n),note:b.note,t:now});break
+ case 'end':c.stop=now;c.info.reviewAt=now+next.minutes*60;break
+ case 'save':
+  Object.assign(c.info,b.info)
+  if(b.photo)c.photos.push(b.photo)
+  if(b.reviewed||b.photo||c.info.rating||c.info.notes)delete c.info.reviewAt
+  break
+ case 'import':{
+  const [header,...lines]=b.csv.trim().split(/\r?\n/),channels=header.split(',').slice(1)
+  const points=[]
+  for(const line of lines){
+   const [date,...values]=line.split(','),t=Date.parse(date)/1000
+   if(!Number.isFinite(t)||values.length!==channels.length||values.length>4)throw Error('Check the CSV format.')
+   values.forEach((v,i)=>{if(v.trim()&&Number.isFinite(+v))points.push([i+1,t,+v])})
+  }
+  if(!points.length)throw Error('No valid readings.')
+  points.sort((a,b)=>a[1]-b[1])
+  const entry=newCook(id,points[0][1],{title:b.title,channels},points.at(-1)[1])
+  entry.points=points;next.cooks.push(entry);break
+ }
+ default:throw Error('Unsupported demo action')
+ }
+ try{localStorage.setItem(demoKey,JSON.stringify(next))}catch{throw Error('Browser storage unavailable or full. Try a smaller photo or file.')}
+ demo=next
+ return b.id||id
+}
+
 function graph(lines,events=[],compare=false){
  const canvas=$('canvas'),ctx=canvas.getContext('2d'),w=canvas.clientWidth,h=canvas.clientHeight
  canvas.width=w*2;canvas.height=h*2;ctx.scale(2,2)
@@ -170,7 +252,7 @@ function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals,showGrill){
 function phoneSettings(s,active){
  view.innerHTML='<h1>Settings</h1>'+segments(['General','Signals','GMG'],settingsPage)+'<div class="stage pages"></div>'
  const box=$('.stage')
- if(settingsPage==='General')box.innerHTML=panel('Photo reminder','<small>After the cook</small>',btn('delay',s.minutes+' min'))+'<div class="note"><small>Daily snapshot</small><p>'+esc(s.backup||'Pending')+'</p></div><div class="note">Read-only monitoring. Keep native alarms on and verify doneness independently.</div>'
+ if(settingsPage==='General')box.innerHTML=panel('Photo reminder','<small>After the cook</small>',btn('delay',s.minutes+' min'))+'<div class="note"><small>Browser storage</small><p>'+esc('Demo only · saved on this device')+'</p></div><div class="note">Read-only monitoring. Keep native alarms on and verify doneness independently.</div>'
  if(settingsPage==='Signals')box.innerHTML=s.rows.map(r=>btn('probe'+r.n,'<span>CH '+r.n+' · '+esc(r.label)+'</span><span>'+(active?'Targets & alerts':'Details')+' ›</span>','config')).join('')||'<p>No readings yet.</p>'
  if(settingsPage==='GMG')box.innerHTML=panel('GMG',esc(s.grill?.status)+'<p>'+esc(sensor(6))+'</p><p>'+esc(sensor(7))+'</p>',btn('positions','Probe labels'))
  paginate(box)
@@ -180,7 +262,7 @@ function formPages(){
  const controls=form.querySelector(':scope > .actions'),save=controls.querySelector('.primary')
  const pieces=[...form.children].filter(el=>!el.matches('h2,.actions,[role=alert]'))
  const available=modal.clientHeight-form.querySelector('h2').offsetHeight-controls.offsetHeight-78
- if(form.scrollHeight+34<=modal.clientHeight+1)return
+ if(modal.scrollHeight<=modal.clientHeight+1)return
  const groups=[[]]
  let used=0
  for(const el of pieces){
@@ -279,7 +361,7 @@ async function refresh(){
  if(token!==seq)return
  state=s; reminders(s)
  $('#mode').textContent=s.mode==='demo'?'Demo data':'Live mode'
- $('#backup').textContent=tab==='Settings'&&s.backup?'Daily snapshot · '+s.backup:''
+ $('#backup').textContent=tab==='Settings'&&s.backup?'Browser storage · '+s.backup:''
  let active=s.cooks.find(c=>!c.stop)
  $('aside').textContent=[s.error,...s.rows.filter(r=>r.v!=null&&(r.alarm||active?.info.targets?.[r.n]?.some((x,i)=>x!=null&&(i===1?r.v>=x:i===2&&r.v<=x)))).map(r=>'CH '+r.n+' alert · '+r.v+'°F')].filter(Boolean).join(' · ')
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab))
@@ -448,4 +530,5 @@ setInterval(async()=>{
  else try{let s=await api('/state');state=s;reminders(s)}catch{}
 },10000)
 window.addEventListener('resize',()=>{if(!modal.open&&document.activeElement?.id!=='search')refresh()})
-if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js')
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js')
+
