@@ -50,7 +50,7 @@ function sensor(n){
 function grillStrip(g){
  if(!measuredHeat(g,state.now))return '<article class="pitIdle"><b>GMG</b><span>'+grillNotice(g)+(state.rows.some(r=>r.v!=null)?' · Signals only':'')+'</span></article>'
  const reading=n=>{const v=g.rows.find(r=>r.n===n)?.v;return v==null?'—':v+'°'}
- return '<article class="pit"><div><small>GMG pit · °F</small><b>'+reading(5)+'</b><small>Set to '+reading(8)+'</small></div><div class="ambient">'+[6,7].map(n=>'<div><span>'+esc(state.positions?.[n-6]||'Probe '+(n-5))+'</span><b>'+reading(n)+'</b></div>').join('')+'</div></article>'
+ return '<article class="pit"><div><small>GMG pit · °F</small><b>'+reading(5)+'</b><small>Set to '+reading(8)+(cook?.info.smokerGoal?' · Goal '+cook.info.smokerGoal+'°':'')+'</small></div><div class="ambient">'+[6,7].map(n=>'<div><span>'+esc(state.positions?.[n-6]||'Probe '+(n-5))+'</span><b>'+reading(n)+'</b></div>').join('')+'</div></article>'
 }
 function average(points){
  if(!points.length)return 'No readings'
@@ -179,8 +179,8 @@ function paginate(box){
  box.insertAdjacentHTML('beforeend','<div class="pagenav">'+(page?btn('prev','‹ Prev'):'<span></span>')+'<small>'+(page+1)+' / '+pages.length+'</small>'+(page+1<pages.length?btn('next','Next ›'):'<span></span>')+'</div>')
 }
 function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals){
- const tabs=live?['Now','Chart','Log','Notes']:['Notes','Chart','Log']
- if(!tabs.includes(pane)||!c)pane=tabs[0]
+ const tabs=live?['Now','Chart','Log','Notes']:['Photos','Notes','Chart','Log']
+ if(!tabs.includes(pane)||!c)pane=!live&&!c?.images?.length?'Notes':tabs[0]
  reminders(state)
  const title=esc(i?.title||state.plan?.title||'Ready to cook')
  const commands=live?(c?btn('event','+ Event','primary')+btn('menu','Options'):btn('plan','Choose cook')+btn('start','Start','primary')):btn('back','‹ Journal')+btn('edit','Edit & rate','primary')
@@ -200,6 +200,9 @@ function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals){
    stage.append(...probes)
    paginate(stage)
   }
+ }else if(pane==='Photos'){
+  stage.innerHTML='<div id="gallery"></div>'+btn('upload','Add photo')
+  galleryGrid(imagesFor(c))
  }else if(pane==='Chart'){
   stage.innerHTML=(hasSignals&&(hasGrill||live)?sourceButtons(hasGrill):'')+chart(lines)
   graph(lines,detail.events.map(e=>({...e,t:e.t-c.start})))
@@ -224,9 +227,10 @@ function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals){
    const old=state.cooks.find(x=>x.id===i.mirror)
    if(old){note('Mirroring',old.info.title);note('Previous lessons',old.info.lessons)}
    note('Cook',i.title)
+   if(i.smokerGoal)note('Smoker goal',i.smokerGoal+'°F')
    fields.forEach(([k,l])=>note(l,i[k]))
    Object.entries(i.targets||{}).forEach(([n,a])=>note('CH '+n,'Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°'))
-   for(const src of detail.photos)entries.push('<img class="photo" alt="Cook photo" src="'+esc(src)+'">')
+   if(live)entries.push(btn('album'+c.id,'Cook photos · '+(c.images?.length||0)))
   }
   stage.innerHTML=entries.join('')||'<div class="note">No events recorded yet.</div>'
   paginate(stage)
@@ -240,17 +244,46 @@ function phoneSettings(s,active){
  if(settingsPage==='GMG')box.innerHTML=panel('GMG',esc(s.grill?.status)+'<p>'+esc(sensor(6))+'</p><p>'+esc(sensor(7))+'</p>',btn('positions','Probe labels'))
  paginate(box)
 }
+
+// Keep the new cook's target values separate from the benchmark and its alarms.
+function targetFields(){
+ const box=n=>{
+  const label=state.rows.find(r=>r.n===n)?.label
+  const name=n?'CH '+n+(label?' · '+label:''):'Smoker goal'
+  return '<label class="goal"><span>'+esc(name)+'</span><input name="goal'+n+'" type="number" min="1" max="1000" step="any" inputmode="decimal" placeholder="Optional"><small id="ref'+n+'">No benchmark</small></label>'
+ }
+ return '<div class="targetStep"><h3>Targets · °F</h3><small>Set each probe for this cook. Blank clears a target.</small></div>'+
+ '<div class="filters">'+box(1)+box(2)+'</div><div class="filters">'+box(3)+box(4)+'</div>'+
+ '<div class="filters">'+box(0)+'<small class="goalHint">Planning only. Grill settings and alert limits stay independent.</small></div>'
+}
+function loadTargets(info,reference){
+ for(let n=0;n<=4;n++){
+  const value=obj=>n?obj?.targets?.[n]?.[0]:obj?.smokerGoal
+  form.elements['goal'+n].value=value(info)??''
+  const ref=value(reference)
+  $('#ref'+n).textContent=reference?'Benchmark '+(ref==null?'—':ref+'°'):'No benchmark'
+ }
+}
+function setupGoals(d,base){
+ const targets={}
+ for(let n=1;n<=4;n++){
+  const [,high=null,low=null]=base?.targets?.[n]||[]
+  const value=d['goal'+n]
+  if(value!==''||high!=null||low!=null)targets[n]=[value===''?null:Number(value),high,low]
+ }
+ return {targets,smokerGoal:d.goal0===''?null:Number(d.goal0)}
+}
 function formPages(){
  if(!phone())return
  const controls=form.querySelector(':scope > .actions'),save=controls.querySelector('.primary')
  const pieces=[...form.children].filter(el=>!el.matches('h2,.actions,[role=alert]'))
- const available=modal.clientHeight-form.querySelector('h2').offsetHeight-controls.offsetHeight-78
- if(form.scrollHeight+34<=modal.clientHeight+1)return
+ const available=(form.querySelector('.targetStep')?Math.min(window.innerHeight-52,modal.clientHeight+80):modal.clientHeight)-form.querySelector('h2').offsetHeight-controls.offsetHeight-78
+ if(!form.querySelector('.targetStep')&&modal.scrollHeight<=modal.clientHeight+1)return
  const groups=[[]]
  let used=0
  for(const el of pieces){
   const size=el.offsetHeight+16
-  if(used&&used+size>available-22){groups.push([]);used=0}
+  if(used&&(el.matches('.targetStep')||used+size>available-22)){groups.push([]);used=0}
   groups.at(-1).push(el);used+=size
  }
  if(groups.length===1)return
@@ -305,6 +338,10 @@ function renderCook(live){
  }else{
   view.innerHTML=btn('back','← Journal','link')+heading(i.title,date(c.start)+' · '+clock(c.start)+' · '+duration(c.stop-c.start)+(i.partial?' · Partial record':''),btn('edit','Edit & rate','primary')+btn('export','Export JSON'))
  }
+ if(!live){
+  album=imagesFor(c)
+  view.innerHTML+=panel('Photos','<div class="tiles">'+album.map(({src},idx)=>btn('zoom'+idx,'<img alt="Cook photo" src="'+esc(src)+'">','tile')).join('')+'</div>',btn('upload','Add photo'))
+ }
  if(c&&hasSignals&&(hasGrill||live))view.innerHTML+=sourceButtons(hasGrill)
  if(!c)return
  if(i.mirror){
@@ -312,7 +349,7 @@ function renderCook(live){
  if(old)view.innerHTML+=panel('Mirroring '+old.info.title,'<p class=text>'+esc([i.meat,i.equipment,i.recipe,old.info.lessons].filter(Boolean).join('\n'))+'</p>')
  }
  view.innerHTML+=chart(lines)+panel('Timeline',detail.events.map(e=>'<div class=line><small>'+clock(e.t)+(e.n?' · CH '+e.n:'')+'</small>　'+esc(e.note)+'</div>').join('')||'<p>Events will appear here.</p>')+
- panel('Cook notes',fields.map(([k,l])=>i[k]?'<div class=line><small>'+l+'</small><p class=text>'+esc(i[k])+'</p></div>':'').join('')+Object.entries(i.targets||{}).map(([n,a])=>'<p>CH '+n+' · Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°</p>').join('')+detail.photos.map(p=>'<img class=photo alt="Cook photo" src="'+esc(p)+'">').join(''))
+ panel('Cook notes',(i.smokerGoal?'<p>Smoker goal · '+i.smokerGoal+'°F</p>':'')+fields.map(([k,l])=>i[k]?'<div class=line><small>'+l+'</small><p class=text>'+esc(i[k])+'</p></div>':'').join('')+Object.entries(i.targets||{}).map(([n,a])=>'<p>CH '+n+' · Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°</p>').join(''))
  graph(lines,detail.events.map(e=>({...e,t:e.t-c.start})))
 }
 const cuts={
@@ -337,8 +374,37 @@ function classify(info){
  return {protein:found||(owners.length===1?owners[0]:''),cut:cut||''}
 }
 const fields=[['protein','Meat'],['cut','Cut'],['meat','Cut, pieces, weight & thickness'],['equipment','Smoker & settings'],['recipe','Recipe, rub & method'],['rating','Rating (1–5)'],['notes','Doneness, flavor & texture'],['lessons','What to repeat or change']]
+let album=[],photoIndex=0,galleryCook=0
+function imagesFor(c){
+ return (c.images||[]).map(src=>({src,c}))
+}
+function cover(c){
+ const photos=imagesFor(c)
+ return photos.length?'<img loading="lazy" class="cover" alt="" src="'+esc(photos[0].src)+'">':''
+}
+function galleryGrid(entries){
+ album=entries
+ const box=$('#gallery')
+ const per=phone()?Math.max(2,Math.min(8,Math.floor((box.clientHeight-56)/117)*2)):12
+ const pages=Math.max(1,Math.ceil(entries.length/per))
+ page=Math.min(page,pages-1)
+ box.innerHTML=entries.length?'<div class="tiles">'+entries.slice(page*per,page*per+per).map(({src,c},i)=>btn('zoom'+(page*per+i),'<img src="'+esc(src)+'" alt="'+esc(c.info.title)+'"><span>'+esc(c.info.title)+'</span>','tile')).join('')+'</div>':'<div class="empty"><h2>No photos yet</h2><p>Add a photo to a cook to see it here.</p></div>'
+ if(pages>1)box.innerHTML+='<div class="pagenav">'+(page?btn('prev','‹ Prev'):'<span></span>')+'<small>'+(page+1)+' / '+pages+'</small>'+(page+1<pages?btn('next','Next ›'):'<span></span>')+'</div>'
+}
+function showPhoto(index){
+ photoIndex=(index+album.length)%album.length
+ const {src,c}=album[photoIndex]
+ form.innerHTML='<div class="row"><small>'+date(c.start)+' · '+(photoIndex+1)+' / '+album.length+'</small>'+btn('cancel','Close')+'</div><img class="fullPhoto" src="'+esc(src)+'" alt="'+esc(c.info.title)+'"><div class="photoNav">'+(album.length>1?btn('older','‹'):'')+btn('visit'+c.id,esc(c.info.title)+' ›','visit')+(album.length>1?btn('newer','›'):'')+'</div>'
+ if(!modal.open)modal.showModal()
+}
+function albumView(s){
+ const match=s.cooks.find(c=>c.id===galleryCook)
+ view.innerHTML=heading('Photo gallery','',btn('back','‹ Journal')+(s.cooks.length?btn('upload','Add photo','primary'):''))+
+ '<select id="albumFilter" aria-label="Filter photos by cook"><option value="0">All cooks</option>'+s.cooks.map(c=>'<option value="'+c.id+'" '+(match===c?'selected':'')+'>'+esc(c.info.title)+' · '+date(c.start)+'</option>').join('')+'</select><div id="gallery"></div>'
+ galleryGrid((match?[match]:s.cooks).flatMap(imagesFor))
+}
 function list(){
- $('#list').innerHTML=state.cooks.filter(c=>(JSON.stringify(c.info)+date(c.start)).toLowerCase().includes(query.toLowerCase())).map(c=>btn('open'+c.id,'<div class=row><b>'+esc(c.info.title)+'</b><span>'+(c.stop?(c.info.rating?'★ '+esc(c.info.rating)+'/5':'Review cook'):'Recording')+'</span></div><small>'+date(c.start)+' · '+(c.info.partial?'Partial':duration((c.stop||state.now)-c.start))+'</small>','panel list')).join('')||'<p>No matching cooks.</p>'
+ $('#list').innerHTML=state.cooks.filter(c=>(JSON.stringify(c.info)+date(c.start)).toLowerCase().includes(query.toLowerCase())).map(c=>btn('open'+c.id,cover(c)+'<div class=row><b>'+esc(c.info.title)+'</b><span>'+(c.stop?(c.info.rating?'★ '+esc(c.info.rating)+'/5':'Review cook'):'Recording')+'</span></div><small>'+date(c.start)+' · '+(c.info.partial?'Partial':duration((c.stop||state.now)-c.start))+(c.images?.length?' · '+c.images.length+' 📷':'')+'</small>','panel list')).join('')||'<p>No matching cooks.</p>'
  if(phone())paginate($('#list'))
 }
 async function refresh(){
@@ -352,7 +418,7 @@ async function refresh(){
  $('#backup').textContent=tab==='Settings'&&s.backup?'Daily snapshot · '+s.backup:''
  let active=s.cooks.find(c=>!c.stop)
  $('aside').textContent=[s.error,...s.rows.filter(r=>r.v!=null&&(r.alarm||active?.info.targets?.[r.n]?.some((x,i)=>x!=null&&(i===1?r.v>=x:i===2&&r.v<=x)))).map(r=>'CH '+r.n+' alert · '+r.v+'°F')].filter(Boolean).join(' · ')
- document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab))
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab||(['Gallery','Detail'].includes(tab)&&b.dataset.tab==='Journal')))
  if(tab==='Settings'){
  cook=active
  if(phone())return phoneSettings(s,active)
@@ -362,8 +428,9 @@ async function refresh(){
  panel('GMG','<p>'+esc(s.grill?.status)+'</p><small>Ambient probes · '+esc(s.positions[0]||'Probe 1')+' / '+esc(s.positions[1]||'Probe 2')+'</small>',btn('positions','Probe labels'))
  return
  }
+ if(tab==='Gallery')return albumView(s)
  if(tab==='Journal'){
- view.innerHTML=heading('Cook journal',s.plan?'Next · '+s.plan.title:'Recipes, results and lessons',btn('plan','Plan next','primary')+btn('import','Import CSV','link'))+'<input id=search type=search aria-label="Search cooks" placeholder="Search cut, recipe, notes or date"><div id=list></div>'
+ view.innerHTML=heading('Cook journal',s.plan?'Next · '+s.plan.title:'Recipes, results and lessons',btn('plan','Plan next','primary')+btn('gallery','Gallery')+btn('import','Import CSV','link'))+'<input id=search type=search aria-label="Search cooks" placeholder="Search cut, recipe, notes or date"><div id=list></div>'
  $('#search').value=query;$('#search').oninput=e=>{query=e.target.value;page=0;list()};list();return
  }
  if(tab==='Compare'){
@@ -418,6 +485,21 @@ document.onclick=e=>{
  let a=b.dataset.a,id=cook?.id,i=cook?.info
  if(!a)return
  const post=data=>api('/change',{action:a,id,...data})
+ if(a==='gallery'||a.startsWith('album')){galleryCook=+a.slice(5)||0;return go('Gallery')}
+ if(a.startsWith('zoom'))return showPhoto(+a.slice(4))
+ if(a==='older'||a==='newer')return showPhoto(photoIndex+(a==='older'?-1:1))
+ if(a.startsWith('visit')){
+  modal.close();chosen=+a.slice(5);go(state.cooks.find(c=>c.id===chosen).stop?'Detail':'Live');pane='Notes';return
+ }
+ if(a==='upload'){
+  const single=tab==='Detail'
+  const picker=single?'':'<label>Cook<select name=cid>'+state.cooks.map(c=>'<option value='+c.id+(c.id===galleryCook?' selected':'')+'>'+esc(c.info.title)+' · '+date(c.start)+'</option>').join('')+'</select></label>'
+  return dialog('Add photo',picker+'<label>Take or choose a picture<input required name=file type=file accept="image/*"></label>',async d=>{
+   const selected=single?id:+d.cid
+   await post({action:'save',id:selected,info:{},photo:await photo(d.file)})
+   if(galleryCook&&!single)galleryCook=selected
+  })
+ }
  if(a==='prev'||a==='next'){page=Math.max(0,page+(a==='prev'?-1:1));return tab==='Journal'?list():refresh()}
  if(a.startsWith('pane')){
   if(tab==='Settings')settingsPage=a.slice(4)
@@ -449,12 +531,12 @@ document.onclick=e=>{
  const history=state.cooks.filter(c=>c.stop).map(c=>({...c,...classify(c.info)}))
  dialog(a==='apply'?'Choose this cook':'Plan the next cook',
  '<div class=filters><label>Meat (optional)<select name=protein>'+options(Object.keys(cuts),'Any meat')+'</select></label><label>Cut (optional)<select name=cut></select></label></div>'+
- '<label>Mirror a finished cook<select name=copy></select></label><small id=count aria-live=polite></small>'+
+ '<label>Benchmark cook<select name=copy></select></label><small id=count aria-live=polite></small>'+
  input('title','What are you cooking?',base?.title)+input('meat','Weight, pieces & other details',base?.meat)+
- '<p id=preview></p><small>Mirroring copies recipe, smoker settings and targets. Verify probe assignments. '+(a==='plan'?'Applies on the next manual or automatic start.':'Replaces these details on this recording.')+'</small>',
+ '<p id=preview></p><small>A benchmark copies its recipe and alerts. You can change the targets for this cook.</small>'+targetFields(),
  async d=>{
  const old=history.find(c=>c.id===+d.copy)
- await post({...d,protein:d.protein||old?.protein||'',cut:d.cut||old?.cut||'',action:'plan',current:a==='apply'?id:null})
+ await post({...d,...setupGoals(d,old?.info||base),protein:d.protein||old?.protein||'',cut:d.cut||old?.cut||'',action:'plan',current:a==='apply'?id:null})
  })
  const {protein,cut,copy,title,meat}=form.elements
  let draft=[title.value,meat.value],mirrored=false
@@ -462,6 +544,7 @@ document.onclick=e=>{
  const old=history.find(c=>c.id===+copy.value)?.info
  if(!mirrored)draft=[title.value,meat.value]
  mirrored=!!old
+ loadTargets(old||base,old)
  title.value=old?.title??draft[0]
  meat.value=old?.meat??draft[1]
  $('#preview').textContent=phone()?'':[old?.equipment,old?.recipe,old?.lessons].filter(Boolean).join(' · ')
@@ -486,10 +569,15 @@ document.onclick=e=>{
  updateCuts()
  cut.value=base?.cut||''
  filter()
+ loadTargets(base,history.find(c=>c.id===base?.mirror)?.info)
  if(base?.mirror&&history.some(c=>c.id===base.mirror)){copy.value=String(base.mirror);mirrored=!!copy.value}
  }
  if(a==='edit')dialog('Cook details',input('title','Name',i.title)+fields.map(([k,l])=>['protein','cut'].includes(k)?'<label>'+l+'<select name='+k+'>'+options(k==='protein'?Object.keys(cuts):[...new Set(Object.values(cuts).flat())].sort(),'Unspecified').replace('<option>'+i[k]+'</option>','<option selected>'+esc(i[k])+'</option>')+'</select></label>':input(k,l,i[k],k==='rating'?'number':['recipe','notes','lessons'].includes(k)?'area':'text')).join('')+'<label>Add photo<input name=file type=file accept="image/*"></label>',async ({file,...info})=>{await post({action:'save',info,photo:await photo(file)})})
- if(a==='start')dialog('Start cook',input('title','Cook name',state.plan?.title),async data=>{await post(data)})
+ if(a==='start'){
+  const plan=state.plan
+  dialog('Start cook',input('title','Cook name',plan?.title)+targetFields(),async data=>{await post({title:data.title,...setupGoals(data,plan)})})
+  loadTargets(plan,state.cooks.find(c=>c.id===plan?.mirror)?.info)
+ }
  if(a==='end')dialog('Finish recording?','<p>This closes the journal entry. The smoker is unaffected.</p>',async()=>{await post({});chosen=id;return 'Detail'})
  if(a==='event')dialog('Add event','<select name=kind aria-label="Event type">'+['Wrap','Sear','Rest','Smoker setting','Flip','Pull','Transport','Slice','Spritz','Note'].map(x=>'<option>'+x+'</option>').join('')+'</select><select name=n aria-label="Event channel"><option value=0>Entire cook</option>'+[1,2,3,4].map(n=>'<option value='+n+'>CH '+n+'</option>').join('')+'</select>'+input('note','Details or new setting'),async d=>{await post({n:d.n,note:d.kind+(d.note?' · '+d.note:'')})})
  if(a.startsWith('probe')){
@@ -503,6 +591,7 @@ document.onclick=e=>{
 }
 view.onchange=e=>{
  let k=e.target.id,v=+e.target.value
+ if(k==='albumFilter'){galleryCook=v;page=0;albumView(state);return}
  if(k==='channel')channel=v
  if(k==='range'){range=v;e.target.blur()}
  if(k.startsWith('pair'))pair[+k.at(-1)]=v
@@ -512,7 +601,7 @@ refresh()
 function reminders(s){
  const due=s.cooks.filter(c=>c.info.reviewAt&&c.info.reviewAt<=s.now)
  if(phone()){
-  $('#reminders').innerHTML=due.length&&(tab==='Journal'||tab==='Detail'&&pane==='Notes'||tab==='Live'&&(!pane||pane==='Now'))?btn('review'+due[0].id,'Review '+esc(due[0].info.title)+(due.length>1?' + '+(due.length-1):''),'reviewDue'):''
+  $('#reminders').innerHTML=due.length&&(tab==='Journal'||tab==='Detail'&&['Notes','Photos'].includes(pane)||tab==='Live'&&(!pane||pane==='Now'))?btn('review'+due[0].id,'Review '+esc(due[0].info.title)+(due.length>1?' + '+(due.length-1):''),'reviewDue'):''
   return
  }
  $('#reminders').innerHTML=due.map(c=>'<div class="warn row">How was '+esc(c.info.title)+'? '+btn('review'+c.id,'Add photo & comments')+'</div>').join('')

@@ -109,3 +109,22 @@ class Tests(unittest.TestCase):
         self.assertEqual(adapter.read()[0][0]["v"],211)
         self.assertEqual(find.call_count,2)
         self.assertEqual(len(grill.method_calls),2)
+    def test_benchmark_override(self):
+        j=self.j
+        ref=j.create(1,"Reference",2,targets={"1":[165,160,None]},smokerGoal=225)
+        j.change(dict(action="plan",copy=ref,title="New",meat="",targets={"1":[177,160,None]},smokerGoal=240))
+        j.change(dict(action="start",title="New"))
+        new,old=j.state(self.t)["cooks"]
+        self.assertEqual(new["info"]["targets"]["1"],[177,160,None])
+        self.assertEqual(new["info"]["smokerGoal"],240)
+        self.assertEqual(old["info"]["targets"]["1"][0],165)
+        self.assertEqual(old["info"]["smokerGoal"],225)
+        with self.assertRaises(ValueError):
+            j.goals({"targets":{"1":[-1,None,None]}})
+    def test_gallery(self):
+        j=self.j
+        cid=j.create(1,"Roast",2)
+        img="data:image/jpeg;base64,AA=="
+        j.change(dict(action="save",id=cid,info={},photo=img))
+        self.assertEqual(j.state(self.t)["cooks"][0]["images"],["/photo/1"])
+        self.assertEqual(j.detail(cid)["photos"],[img])

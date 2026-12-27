@@ -1,4 +1,4 @@
-import time, os, threading, sqlite3, json, sys, getpass, mimetypes
+import base64, time, os, threading, sqlite3, json, sys, getpass, mimetypes
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.error import HTTPError
@@ -96,6 +96,12 @@ class Handler(BaseHTTPRequestHandler):
         if path=="/state":
             with lock: data=dict(j.state(time.time()),mode=mode)
             return self.send(data)
+        if path.startswith("/photo/") and path[7:].isdigit():
+            with lock: row=j.q("select img from photos where id=?",(int(path[7:]),)).fetchone()
+            if not row: return self.send({},code=404)
+            try: image=base64.b64decode(row[0].split(",",1)[1],validate=True)
+            except (ValueError,IndexError): return self.send({},code=404)
+            return self.send(image,"image/jpeg")
         if path.startswith("/cook/") and path[6:].isdigit():
             with lock: data=j.detail(int(path[6:]))
             return self.send(data)

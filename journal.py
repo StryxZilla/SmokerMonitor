@@ -123,10 +123,31 @@ class Journal:
         for r in rows:
             if r["v"] is not None and t-r["t"]>90: r.update(v=None,status="Stale")
         cooks=[dict(id=i,start=s,stop=e,info=json.loads(j)) for i,s,e,j in self.q("select * from cooks order by start desc")]
+        images={}
+        for photo_id,cid in self.q("select id,cook from photos order by id desc"):
+            images.setdefault(cid,[]).append("/photo/"+str(photo_id))
+        for c in cooks: c["images"]=images.get(c["id"],[])
         grill=self.get("grill")
         if grill and t-grill["t"]>90:
             grill.update(rows=[],status="Stale")
         return dict(positions=self.get("positions",["",""]),grill=grill,minutes=self.get("minutes",30),plan=self.get("plan"),rows=rows,cooks=cooks,now=t,seen=self.get("seen"),error=self.get("error"),next=self.get("next"),backup=self.get("backup"))
+    @staticmethod
+    def goals(b):
+        result={}
+        if "targets" in b:
+            targets=b["targets"]
+            if not isinstance(targets,dict): raise ValueError()
+            for key,values in targets.items():
+                if key not in ("1","2","3","4") or not isinstance(values,list) or len(values)!=3: raise ValueError()
+                if any(x is not None and (type(x) not in (float,int) or not math.isfinite(x)) for x in values): raise ValueError()
+                if values[0] is not None and not 1<=values[0]<=1000: raise ValueError()
+            result["targets"]=targets
+        if "smokerGoal" in b:
+            goal=b["smokerGoal"]
+            if goal is not None and (type(goal) not in (int,float) or not 1<=goal<=1000): raise ValueError()
+            result["smokerGoal"]=goal
+        return result
+
     def change(self,b):
         action=b["action"]
         now=time.time()
@@ -140,11 +161,12 @@ class Journal:
             self.set("minutes",delay)
             return 0
         if action=="plan":
-            plan={}
+            plan={"mirror":None}
             if b.get("copy"):
                 old=json.loads(self.q("select info from cooks where id=? and stop is not null",(int(b["copy"]),)).fetchone()[0])
-                plan={k:old[k] for k in ("recipe","equipment","targets","meat") if k in old}
+                plan={k:old[k] for k in ("recipe","equipment","targets","meat","smokerGoal") if k in old}
                 plan["mirror"]=int(b["copy"])
+            plan.update(self.goals(b))
             plan.update(title=b["title"],meat=b["meat"] or plan.get("meat",""),protein=b.get("protein",""),cut=b.get("cut",""))
             if b.get("current"):
                 row=self.active()
@@ -157,7 +179,7 @@ class Journal:
             self.set("gap",False)
             plan=self.get("plan") or {}
             self.set("plan",None)
-            return self.create(now,**{**plan,"title":b["title"] or "New cook"})
+            return self.create(now,**{**plan,**self.goals(b),"title":b["title"] or "New cook"})
         cid=int(b["id"])
         _,start,stop,info=self.q("select * from cooks where id=?",(cid,)).fetchone()
         if action=="end" and not stop:
