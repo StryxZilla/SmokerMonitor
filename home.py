@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import webbrowser
+import os
 from http.cookies import SimpleCookie
 from urllib.error import HTTPError
 
@@ -181,6 +182,20 @@ def paste_key(entry, status, read_clipboard):
     return "break"
 
 
+DASHBOARD_URL="http://127.0.0.1:8787/"
+
+
+def open_dashboard():
+    """Use the registered Windows HTTP handler or system browser."""
+    try:
+        if sys.platform=="win32":
+            os.startfile(DASHBOARD_URL)
+            return True
+        return webbrowser.open(DASHBOARD_URL)
+    except OSError:
+        return False
+
+
 def run():
     import tkinter as tk
     from tkinter import messagebox
@@ -239,7 +254,10 @@ def run():
     connect_button=button("Connect Signals",connect)
     key.bind("<Return>",lambda e:connect() if key["state"]=="normal" else None)
     status=label("Waiting for a key. You can test phone pairing first.")
-    dashboard=button("Open PC dashboard",lambda:webbrowser.open("http://127.0.0.1:8787/"))
+    def launch_dashboard():
+        if not open_dashboard():
+            messagebox.showinfo("Ember", "Windows could not open the browser. Open Ember Dashboard.url in the app folder or visit "+DASHBOARD_URL)
+    dashboard=button("Open PC dashboard",launch_dashboard)
     dashboard.config(state="disabled")
     label("2   Pair one iPhone on trusted home Wi-Fi. HTTP traffic is unencrypted. Never enter a key on the phone.")
     pair=None
@@ -281,6 +299,7 @@ def run():
                 if pair: pair.ready=True
                 dashboard.config(state="normal")
                 connect_button.config(text="Connected")
+                win.after(100,launch_dashboard)
         if dashboard["state"]=="normal":
             with lock: s=app.j.state(time.time())
             status.config(text=(s["error"] or str(sum(r["v"] is not None for r in s["rows"]))+" fresh Signals channels")+"   /   GMG: "+s["grill"]["status"])

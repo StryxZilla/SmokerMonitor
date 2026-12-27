@@ -68,3 +68,13 @@ class PasteTests(unittest.TestCase):
             self.assertEqual(home.clipboard_text(tk_read),"test-third")
             tk_read.side_effect=RuntimeError()
             with self.assertRaises(OSError): home.clipboard_text(tk_read)
+
+class BrowserTests(unittest.TestCase):
+    def test_windows_default_browser(self):
+        import home
+        from unittest.mock import patch
+        with patch.object(home.sys,"platform","win32"), patch.object(home.os,"startfile",create=True) as launch:
+            self.assertTrue(home.open_dashboard())
+            launch.assert_called_once_with("http://127.0.0.1:8787/")
+            launch.side_effect=PermissionError()
+            self.assertFalse(home.open_dashboard())
