@@ -113,6 +113,25 @@ def start_live(key,events):
     except Exception as exc:
         events.put(("error","Device check failed ("+type(exc).__name__+"). Check connection and Signals model."))
 
+def paste_key(entry, status, read_clipboard):
+    """Replace the entire masked entry without logging or submitting the key."""
+    if entry["state"] != "normal":
+        return "break"
+    try:
+        value = read_clipboard().strip()
+    except Exception:
+        status.config(text="Cannot read clipboard text. Copy the API key and try again.")
+        return "break"
+    if not value or not all(33 <= ord(c) <= 126 for c in value):
+        status.config(text="Copy just the API key without spaces or extra lines.")
+        return "break"
+    entry.delete(0, "end")
+    entry.insert(0, value)
+    entry.focus_set()
+    status.config(text="Key pasted. Click Connect Signals when ready.")
+    return "break"
+
+
 def run():
     import tkinter as tk
     from tkinter import messagebox
@@ -146,8 +165,16 @@ def run():
         return w
     label("Ember   /   Live test",19)
     label("1   Paste your ThermoWorks key here on the PC. It stays in memory for this run only.")
-    key=tk.Entry(win,show="*",font=("Consolas",13),width=46)
-    key.pack(fill="x",pady=4)
+    key_row=tk.Frame(win,bg=bg)
+    key_row.pack(fill="x",pady=4)
+    key=tk.Entry(key_row,show="*",font=("Consolas",13),width=34,exportselection=False)
+    key.pack(side="left",fill="x",expand=True,ipady=5)
+    def paste(event=None):
+        return paste_key(key,status,win.clipboard_get)
+    paste_button=tk.Button(key_row,text="Paste key",command=paste,padx=10,pady=4,font=("Segoe UI",11))
+    paste_button.pack(side="right",padx=(8,0))
+    for sequence in ("<<Paste>>","<Control-v>","<Control-V>","<Shift-Insert>"):
+        key.bind(sequence,paste)
     key.focus_set()
     def connect():
         secret=key.get().strip()
@@ -156,6 +183,7 @@ def run():
             status.config(text="Enter a valid key without spaces or control characters.")
             return
         key.config(state="disabled")
+        paste_button.config(state="disabled")
         connect_button.config(state="disabled")
         status.config(text="Checking ThermoWorks account…")
         threading.Thread(target=start_live,args=(secret,events),daemon=True).start()
@@ -197,6 +225,7 @@ def run():
             status.config(text=text)
             if kind=="error":
                 key.config(state="normal")
+                paste_button.config(state="normal")
                 connect_button.config(state="normal")
             elif kind=="ready":
                 threading.Thread(target=local.serve_forever,daemon=True).start()

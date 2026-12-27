@@ -36,3 +36,18 @@ class PairingTests(unittest.TestCase):
         self.assertEqual(get("/data/live.db",cookie)[0],404)
         p.reset()
         self.assertEqual(get("/",cookie)[0],403)
+
+class PasteTests(unittest.TestCase):
+    def test_masked_paste(self):
+        from home import paste_key
+        from unittest.mock import MagicMock
+        entry,status=MagicMock(),MagicMock()
+        entry.__getitem__.return_value="normal"
+        self.assertEqual(paste_key(entry,status,lambda:"  demo-key-123\r\n"),"break")
+        entry.delete.assert_called_once_with(0,"end")
+        entry.insert.assert_called_once_with(0,"demo-key-123")
+        self.assertNotIn("demo-key-123",str(status.config.call_args))
+        paste_key(entry,status,lambda:"bad\x16key")
+        paste_key(entry,status,lambda:"")
+        entry.insert.assert_called_once()
+        entry.delete.assert_called_once()
