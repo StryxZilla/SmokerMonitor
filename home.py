@@ -13,6 +13,7 @@ from http.cookies import SimpleCookie
 from urllib.error import HTTPError
 
 import app
+import vault
 from app import Handler, ThreadingHTTPServer, Journal, Signals, LocalGrill
 from app import lock, poll, poll_grill, root
 
@@ -196,12 +197,74 @@ def open_dashboard():
         return False
 
 
+def running_live():
+    from http.client import HTTPConnection
+    import json
+    conn=HTTPConnection("127.0.0.1",8787,timeout=2)
+    try:
+        conn.request("GET","/state")
+        response=conn.getresponse()
+        return response.status==200 and json.loads(response.read()).get("mode")=="live"
+    except (OSError,ValueError,AttributeError):
+        return False
+    finally:
+        conn.close()
+
+
+def manage_key():
+    import tkinter as tk
+    win=tk.Tk()
+    win.title("Ember | Remember on this PC")
+    win.configure(padx=20,pady=18)
+    win.attributes("-topmost",True)
+    win.after(1500,lambda:win.attributes("-topmost",False))
+    tk.Label(win,text="Remember ThermoWorks key",font=("Segoe UI",16)).pack(anchor="w")
+    tk.Label(win,text="Windows encrypts the key for your account. Your running collector stays connected.",wraplength=430,justify="left").pack(anchor="w",pady=10)
+    entry=tk.Entry(win,show="*",exportselection=False,width=42,font=("Consolas",12))
+    entry.pack(fill="x",ipady=6)
+    status=tk.Label(win,text="Key already saved." if vault.KEY_FILE.exists() else "Paste once for future launches.",wraplength=420)
+    status.pack(pady=8)
+    def paste(event=None):
+        result=paste_key(entry,status,lambda:clipboard_text(win.clipboard_get))
+        if status["text"].startswith("Key pasted"): status.config(text="Ready to save on this PC.")
+        return result
+    def store(event=None):
+        try:
+            vault.save(entry.get().strip())
+        except (OSError,ValueError):
+            status.config(text="Could not save. Check the key and try again.")
+            return
+        entry.delete(0,"end")
+        status.config(text="Saved and verified. You can close this window.")
+        remove.config(state="normal")
+    def forget():
+        try: vault.forget()
+        except OSError:
+            status.config(text="Could not remove the saved key.")
+            return
+        remove.config(state="disabled")
+        status.config(text="Saved key removed. Current session unchanged.")
+    entry.bind("<Return>",store)
+    for event in ("<<Paste>>","<Control-v>","<Control-V>","<Shift-Insert>"):
+        entry.bind(event,paste)
+    entry.focus_set()
+    for text,command in (("Paste key",paste),("Save for future launches",store)):
+        tk.Button(win,text=text,command=command,font=("Segoe UI",11)).pack(fill="x",pady=3)
+    remove=tk.Button(win,text="Forget saved key",command=forget,state="normal" if vault.KEY_FILE.exists() else "disabled")
+    remove.pack(fill="x",pady=4)
+    win.mainloop()
+
+
 def run():
     import tkinter as tk
     from tkinter import messagebox
+    if running_live():
+        if not open_dashboard():
+            messagebox.showinfo("Ember","Already connected. Open "+DASHBOARD_URL)
+        return
     import segno
     win=tk.Tk()
-    win.title("Ember  |  Home Wi-Fi  ·  Windows paste")
+    win.title("Ember  |  Home Wi-Fi")
     bg="#f6f5ef"
     win.configure(bg=bg,padx=22,pady=16)
     win.resizable(False,False)
@@ -228,7 +291,20 @@ def run():
         w.pack(fill="x",pady=5)
         return w
     label("Ember   /   Live test",19)
-    label("1   Paste your ThermoWorks key here on the PC. It stays in memory for this run only.")
+    label("1   Connect to ThermoWorks. Saved keys are encrypted for this Windows account.")
+    remember=tk.BooleanVar(value=True)
+    tk.Checkbutton(win,text="Remember on this PC",variable=remember,bg=bg).pack(anchor="w")
+    saved_status=label("")
+    def remove_key():
+        try: vault.forget()
+        except OSError:
+            saved_status.config(text="Could not remove saved key.")
+            return
+        remember.set(False)
+        saved_status.config(text="Saved key removed. Current session unchanged.")
+        remove_button.config(state="disabled")
+    remove_button=button("Forget saved key",remove_key)
+    if not vault.KEY_FILE.exists(): remove_button.config(state="disabled")
     key_row=tk.Frame(win,bg=bg)
     key_row.pack(fill="x",pady=4)
     key=tk.Entry(key_row,show="*",font=("Consolas",13),width=34,exportselection=False)
@@ -240,8 +316,8 @@ def run():
     for sequence in ("<<Paste>>","<Control-v>","<Control-V>","<Shift-Insert>"):
         key.bind(sequence,paste)
     key.focus_set()
-    def connect():
-        secret=key.get().strip()
+    def connect(saved=None):
+        secret=saved or key.get().strip()
         key.delete(0,"end")
         if not secret or not all(33<=ord(c)<=126 for c in secret):
             status.config(text="Enter a valid key without spaces or control characters.")
@@ -250,7 +326,9 @@ def run():
         paste_button.config(state="disabled")
         connect_button.config(state="disabled")
         status.config(text="Checking ThermoWorks account…")
-        threading.Thread(target=start_live,args=(secret,events),daemon=True).start()
+        def worker():
+            start_live(secret,events)
+        threading.Thread(target=worker,daemon=True).start()
     connect_button=button("Connect Signals",connect)
     key.bind("<Return>",lambda e:connect() if key["state"]=="normal" else None)
     status=label("Waiting for a key. You can test phone pairing first.")
@@ -291,10 +369,20 @@ def run():
             kind,text=events.get_nowait()
             status.config(text=text)
             if kind=="error":
+                saved_status.config(text="Saved key retained." if vault.KEY_FILE.exists() else "")
                 key.config(state="normal")
                 paste_button.config(state="normal")
                 connect_button.config(state="normal")
             elif kind=="ready":
+                if remember.get():
+                    try:
+                        vault.save(app.source.key)
+                        saved_status.config(text="Key saved for this Windows account.")
+                        remove_button.config(state="normal")
+                    except (OSError,ValueError):
+                        saved_status.config(text="Live, but Windows could not save the key.")
+                elif vault.KEY_FILE.exists():
+                    remove_key()
                 threading.Thread(target=local.serve_forever,daemon=True).start()
                 if pair: pair.ready=True
                 dashboard.config(state="normal")
@@ -311,7 +399,17 @@ def run():
                 phone.config(text="Waiting for Safari at "+pair.host+" · scan with Camera")
         win.after(1000,tick)
     tick()
+    try:
+        saved=vault.load()
+    except (ValueError,OSError):
+        saved=None
+        saved_status.config(text="Cannot unlock the saved key. Paste it once to replace it.")
+    if saved:
+        saved_status.config(text="Connecting with saved key…")
+        connect(saved)
+        del saved
     win.mainloop()
 
 if __name__=="__main__":
-    run()
+    if "--manage-key" in sys.argv: manage_key()
+    else: run()

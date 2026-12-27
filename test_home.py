@@ -78,3 +78,27 @@ class BrowserTests(unittest.TestCase):
             launch.assert_called_once_with("http://127.0.0.1:8787/")
             launch.side_effect=PermissionError()
             self.assertFalse(home.open_dashboard())
+
+class KeyStorageTests(unittest.TestCase):
+    def test_windows_save_reload_forget(self):
+        import sys, tempfile, subprocess, vault
+        from pathlib import Path
+        if sys.platform!="win32": self.skipTest("Requires Windows DPAPI")
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"sample.dpapi"
+            self.assertIsNone(vault.load(path))
+            vault.save("test-dummy-key",path)
+            self.assertNotIn(b"test-dummy-key",path.read_bytes())
+            subprocess.run([sys.executable,"-c","import vault,sys,pathlib; assert vault.load(pathlib.Path(sys.argv[1]))=='test-dummy-key'",str(path)],check=True)
+            with self.assertRaises(ValueError): vault.save("bad key",path)
+            self.assertEqual(vault.load(path),"test-dummy-key")
+            vault.forget(path)
+            self.assertIsNone(vault.load(path))
+
+    def test_existing_collector(self):
+        import home
+        from unittest.mock import patch
+        with patch.object(home,"running_live",return_value=True), patch.object(home,"open_dashboard",return_value=True) as launch, patch.object(home.vault,"load") as read:
+            home.run()
+            launch.assert_called_once()
+            read.assert_not_called()

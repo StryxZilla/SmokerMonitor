@@ -56,7 +56,7 @@ GMG availability is checked independently. Off, unreachable or stale readings di
 
 ## Windows home Wi-Fi test
 
-Use **Start-Live.cmd** on the host PC. Close any running demo on port 8787 first. The launcher needs Python 3.11+ with Tk and installs segno 1.6.6 and gmg-local 0.3.1 into the ignored data/vendor folder on first use. The desktop window is the only place to enter the ThermoWorks key. The program keeps it in process memory. Avoid saving it in files or browser storage.
+Use **Start-Live.cmd** on the host PC. Close any running demo on port 8787 first. The launcher needs Python 3.11+ with Tk and installs segno 1.6.6 and gmg-local 0.3.1 into the ignored data/vendor folder on first use. The desktop window is the only place to enter the ThermoWorks key. Remember on this PC is enabled by default in the Windows launcher. Windows DPAPI encrypts the key for your current Windows account in data/thermoworks.dpapi. Start-Live.cmd reconnects with the saved key or opens an already running dashboard. Use Manage-Key.cmd to replace or forget it. Forgetting leaves the running collector connected until closed. Do not copy this file to the Dell. Configure the key separately there. Uncheck Remember on this PC before connecting for a session-only test. Avoid saving it in files or browser storage.
 
 1. Power up Signals, connect a probe and check that it is transmitting. Confirm that your account allows the polling budget above. Select Connect Signals and wait for the account check plus the 22-second delay before the device request.
 2. Open the PC dashboard. Confirm the channel numbers, current temperatures, freshness and unplugged states against Signals. The GMG need not be running. Use an unplugged probe test before relying on the journal.
