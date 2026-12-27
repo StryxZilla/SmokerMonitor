@@ -8,7 +8,9 @@ function sensor(n){
 }
 function grillStrip(g){
  if(!g)return ''
- return '<div class="strip">'+(g.rows.length?g.rows.map(r=>'<div><small>'+esc(sensor(r.n))+'</small><b>'+(r.v==null?'—':r.v+'°')+'</b></div>').join(''):'<small>GMG · '+esc(g.status)+'</small>')+'</div>'
+ if(!g.rows.length)return '<p class="offline">GMG · '+esc(g.status)+'</p>'
+ const reading=n=>{const v=g.rows.find(r=>r.n===n)?.v;return v==null?'—':v+'°'}
+ return '<article class="pit"><div><small>GMG pit · °F</small><b>'+reading(5)+'</b><small>Set to '+reading(8)+'</small></div><div class="ambient">'+[6,7].map(n=>'<div><span>'+esc(state.positions?.[n-6]||'Probe '+(n-5))+'</span><b>'+reading(n)+'</b></div>').join('')+'</div></article>'
 }
 function average(points){
  if(!points.length)return 'No readings'
@@ -31,7 +33,7 @@ function graph(lines,events=[],compare=false){
  const canvas=$('canvas'),ctx=canvas.getContext('2d'),w=canvas.clientWidth,h=canvas.clientHeight
  canvas.width=w*2;canvas.height=h*2;ctx.scale(2,2)
  const all=lines.flatMap(l=>l.points)
- if(!all.length){ctx.fillText('No readings for this selection',15,40);return}
+ if(!all.length){$('#hover').textContent='No readings for this selection';canvas.hidden=true;return}
  const end=Math.max(60,...lines.map(l=>l.points.at(-1)?.[1]||0))
  const begin=range&&!compare?Math.max(0,end-range):0
  let lo=Infinity,hi=-Infinity
@@ -44,8 +46,9 @@ function graph(lines,events=[],compare=false){
   ctx.fillText(Math.round(v)+'°',1,y(v)+4);ctx.fillStyle='#ebeae1';ctx.fillRect(40,y(v),w-60,1);ctx.fillStyle='#647367'
   ctx.fillText(t<7200?Math.round(t/60)+'m':(t/3600).toFixed(1)+'h',x(t)-12,h-5)
  }
- for(let e of events)if(e.t>=begin&&e.t<=end){
-  ctx.fillStyle='#738276';ctx.fillRect(x(e.t),19,1,h-49);ctx.fillText(e.note.slice(0,11),Math.min(w-80,x(e.t)+3),13)
+ let lastLabel=-100
+ for(let e of [...events].sort((a,b)=>a.t-b.t))if(e.t>=begin&&e.t<=end){
+  ctx.fillStyle='#738276';ctx.fillRect(x(e.t),19,1,h-49);const start=Math.min(w-80,x(e.t)+3);if(start>lastLabel+80){ctx.fillText(e.note.slice(0,11),start,13);lastLabel=start}
  }
  for(let l of lines){
   ctx.strokeStyle=ctx.fillStyle=l.color;ctx.lineWidth=2.5;ctx.beginPath()
@@ -57,7 +60,7 @@ function graph(lines,events=[],compare=false){
   }
   ctx.stroke()
  }
- canvas.onpointermove=e=>{
+ canvas.onpointerdown=canvas.onpointermove=e=>{
   let t=Math.max(begin,Math.min(end,begin+(e.offsetX-42)/(w-66)*(end-begin)))
   $('#hover').textContent=duration(t)+' · '+lines.map(l=>{
    let p=l.points.reduce((a,b)=>Math.abs(b[1]-t)<Math.abs(a[1]-t)?b:a,[0,Infinity])
@@ -67,11 +70,11 @@ function graph(lines,events=[],compare=false){
 }
 function series(d,c,n){return d.points.filter(p=>p[0]===n).map(([i,t,v])=>[i,t-c.start,v])}
 function chart(lines,compare=false){
- return panel(compare?'Elapsed time · °F':'Temperature · °F','<div class="actions legend">'+lines.map(l=>'<span><i class=dot style="background:'+l.color+'"></i>'+esc(l.label)+'</span>').join('')+'</div><canvas aria-label="Temperature history"></canvas><div id=hover>Trace the graph for readings</div>',compare?'':'<select id=range aria-label="Time range">'+[0,3600,1800].map((v,i)=>'<option value='+v+(range===v?' selected':'')+'>'+['Full cook','Last hour','Last 30 min'][i]+'</option>').join('')+'</select>')
+ return panel(compare?'Elapsed time · °F':'Temperature','<div class="actions legend">'+(compare?'':lines.map(l=>'<span><i class=dot style="background:'+l.color+'"></i>'+esc(l.label)+'</span>').join(''))+'</div><canvas aria-label="Temperature history"></canvas><div id=hover>Trace the graph for readings</div>',compare?'':'<select id=range aria-label="Time range">'+[0,3600,1800].map((v,i)=>'<option value='+v+(range===v?' selected':'')+'>'+['Full cook','Last hour','Last 30 min'][i]+'</option>').join('')+'</select>')
 }
 function card(r){
  const [target,high,low]=cook?.info.targets?.[r.n]||[],v=r.v,col=colors[r.n-1]
- let trend='Waiting for trend',eta='Set target',pts=cook?series(detail,cook,r.n):[]
+ let trend='Calculating…',eta='Set target',pts=cook?series(detail,cook,r.n):[]
  pts=pts.filter(p=>p[1]>=pts.at(-1)[1]-600)
  for(let j=pts.length-1;j>0;j--)if(pts[j][1]-pts[j-1][1]>120){pts=pts.slice(j);break}
  if(v!=null&&pts.length>=3&&pts.at(-1)[1]-pts[0][1]>=180&&pts.every((p,i)=>!i||p[1]-pts[i-1][1]<=120)){
@@ -81,7 +84,10 @@ function card(r){
   if(target)eta=v>=target?'Target reached':rate<.08||m>720?'ETA uncertain':clock(state.now+m*45)+' – '+clock(state.now+m*75)
  }else if(target)eta='ETA pending'
  const alert=v!=null&&(r.alarm||(high!=null&&v>=high)||(low!=null&&v<=low))
- return '<div class="card'+(v==null?' muted':'')+'">'+'<div>'+dot(r.n-1)+'CH '+r.n+' · '+esc(r.label)+'</div><div class=num>'+(v==null?'—':v.toFixed(1)+'<small> °F</small>')+'</div><small>'+(v==null?esc(r.status):trend)+'</small><div class=bar><div style="background:'+col+';width:'+Math.max(0,Math.min(100,target&&v!=null?v/target*100:0))+'%"></div></div><small>'+(v==null?'No live data':(target?'Target '+target+'°':'No target')+'<br>'+eta)+'</small>'+(alert?'<div class=warn>Temperature alert</div>':'')+'</div>'
+ const name=esc(r.label)
+ if(v==null)return '<div class="inactive"><span>CH '+r.n+' · '+name+'</span><span>'+esc(r.status==='NO PROBE'?'Disconnected':r.status)+'</span></div>'
+ return '<div class="reading'+(alert?' alert':'')+'"><div class="probe"><b>'+dot(r.n-1)+name+'</b><small>CH '+r.n+(target?' · Target '+target+'°':'')+'</small></div><div class="measure"><b>'+v.toFixed(1)+'°</b><small>'+trend+'</small></div>'+
+ (target?'<div class="progress"><i style="background:'+col+';width:'+Math.max(0,Math.min(100,v/target*100))+'%"></i></div><small class="eta">'+(eta.includes(' – ')?'Est. '+eta:eta)+'</small>':'')+'</div>'
 }
 function renderCook(live){
  const c=cook,i=c?.info,rows=state.rows
@@ -89,10 +95,15 @@ function renderCook(live){
  const hasSignals=!!detail?.points.some(p=>p[0]<=4)
  const showGrill=hasGrill&&(grillView||!hasSignals)
  const lines=(showGrill?[5,6,7,8]:[1,2,3,4]).map(n=>({label:n>4?sensor(n):(live?rows.find(r=>r.n===n)?.label:i.channels?.[n-1])||'CH '+n,color:colors[(n-1)%4],points:c?series(detail,c,n):[]})).filter(l=>l.points.length)
- view.innerHTML=(live?'<span class=badge>'+ (c?'● Recording':'Monitoring')+'</span> '+(state.seen?'<small> Last poll '+clock(state.seen)+'</small>':''):btn('back','← Journal'))+
- heading(i?.title||state.plan?.title||'Waiting for a cook',c?date(c.start)+' · '+clock(c.start)+' · '+duration((c.stop||state.now)-c.start)+(i.partial?' · Partial record':''):'Automatic detection is on',c?(live?btn('apply','Pick cook'):'')+btn('edit',live?'Details':'Edit & rate')+(live?btn('end','Finish')+btn('event','+ Event','primary'):btn('export','Export JSON')):btn('start','Start cook','primary'))+
- (live?grillStrip(state.grill)+(rows.length?'<div class=grid>'+rows.map(card).join('')+'</div>':''):'')
- if(live&&!c)view.innerHTML+=btn('plan','Choose cook')
+ if(live){
+  const status=c?'Recording · '+duration(state.now-c.start):'Automatic detection on'
+  const controls=c?btn('event','+ Add event','primary')+btn('menu','Cook options ▾'):btn('plan','Choose cook')+btn('start','Start cook','primary')
+  view.innerHTML='<div class="status"><span>'+esc(status)+'</span><small>'+ (state.seen?'Updated '+clock(state.seen):'')+'</small></div>'+
+    '<div class="hero"><h1>'+esc(i?.title||state.plan?.title||'Ready to cook')+'</h1><div class="actions">'+controls+'</div></div>'+
+    '<div class="monitor">'+grillStrip(state.grill)+(rows.length?'<div class="signals"><div class="cap">Signals · °F</div>'+rows.map(card).join('')+'</div>':'')+'</div>'
+ }else{
+  view.innerHTML=btn('back','← Journal','link')+heading(i.title,date(c.start)+' · '+clock(c.start)+' · '+duration(c.stop-c.start)+(i.partial?' · Partial record':''),btn('edit','Edit & rate','primary')+btn('export','Export JSON'))
+ }
  if(c&&hasGrill&&hasSignals)view.innerHTML+='<div class=switch>'+btn('signals','Signals',showGrill?'':'selected')+btn('grill','GMG',showGrill?'selected':'')+'</div>'
  if(!c)return
  if(i.mirror){
@@ -126,7 +137,7 @@ function classify(info){
 }
 const fields=[['protein','Meat'],['cut','Cut'],['meat','Cut, pieces, weight & thickness'],['equipment','Smoker & settings'],['recipe','Recipe, rub & method'],['rating','Rating (1–5)'],['notes','Doneness, flavor & texture'],['lessons','What to repeat or change']]
 function list(){
- $('#list').innerHTML=state.cooks.filter(c=>(JSON.stringify(c.info)+date(c.start)).toLowerCase().includes(query.toLowerCase())).map(c=>btn('open'+c.id,'<div class=row><b>'+esc(c.info.title)+'</b><span>'+(c.stop?(c.info.rating?'★ '+esc(c.info.rating)+'/5':'Review cook'):'Recording')+'</span></div><small>'+date(c.start)+' · '+(c.info.partial?'Partial':duration((c.stop||state.now)-c.start))+' · '+esc(c.info.meat)+'</small>','panel list')).join('')||'<p>No matching cooks.</p>'
+ $('#list').innerHTML=state.cooks.filter(c=>(JSON.stringify(c.info)+date(c.start)).toLowerCase().includes(query.toLowerCase())).map(c=>btn('open'+c.id,'<div class=row><b>'+esc(c.info.title)+'</b><span>'+(c.stop?(c.info.rating?'★ '+esc(c.info.rating)+'/5':'Review cook'):'Recording')+'</span></div><small>'+date(c.start)+' · '+(c.info.partial?'Partial':duration((c.stop||state.now)-c.start))+'</small>','panel list')).join('')||'<p>No matching cooks.</p>'
 }
 async function refresh(){
  const token=++seq
@@ -143,12 +154,12 @@ async function refresh(){
  cook=active
  view.innerHTML=heading('Settings','Preferences and connected devices')+
  panel('After the cook','<small>Photo and tasting reminder</small>',btn('delay',s.minutes+' min'))+
- panel('Signals',s.rows.map(r=>'<div class="line row"><span>CH '+r.n+' · '+esc(r.label)+'</span>'+btn('probe'+r.n,active?'Targets & alerts':'Details')+'</div>').join('')||'<small>No recent readings</small>')+
- panel('Green Mountain Grills','<p>'+esc(s.grill?.status)+'</p><small>Ambient probes · '+esc(s.positions[0]||'Probe 1')+' / '+esc(s.positions[1]||'Probe 2')+'</small>',btn('positions','Probe labels'))
+ panel('Signals',s.rows.map(r=>btn('probe'+r.n,'<span>CH '+r.n+' · '+esc(r.label)+'</span><span>'+(active?'Targets & alerts':'Details')+' ›</span>','config')).join('')||'<small>No recent readings</small>')+
+ panel('GMG','<p>'+esc(s.grill?.status)+'</p><small>Ambient probes · '+esc(s.positions[0]||'Probe 1')+' / '+esc(s.positions[1]||'Probe 2')+'</small>',btn('positions','Probe labels'))
  return
  }
  if(tab==='Journal'){
- view.innerHTML=heading('Cook journal',s.plan?'Next · '+s.plan.title:'Recipes, results and lessons',btn('import','Import CSV')+btn('plan','Plan next','primary'))+'<input id=search placeholder="Search cut, recipe, notes or date"><div id=list></div>'
+ view.innerHTML=heading('Cook journal',s.plan?'Next · '+s.plan.title:'Recipes, results and lessons',btn('plan','Plan next','primary')+btn('import','Import CSV','link'))+'<input id=search type=search aria-label="Search cooks" placeholder="Search cut, recipe, notes or date"><div id=list></div>'
  $('#search').value=query;$('#search').oninput=e=>{query=e.target.value;list()};list();return
  }
  if(tab==='Compare'){
@@ -160,7 +171,7 @@ async function refresh(){
  if(token!==seq)return
  pair=cs.map(c=>c.id)
  let lines=cs.map((c,i)=>({label:c.info.title,color:colors[i],points:series(ds[i],c,channel)}))
- view.innerHTML+=cs.map((c,i)=>'<label>'+dot(i)+duration(c.stop-c.start)+' · '+average(lines[i].points)+' · ★ '+esc(c.info.rating||'Unrated')+'<select id=pair'+i+'>'+hist.map(h=>'<option value='+h.id+(h.id===c.id?' selected':'')+'>'+esc(h.info.title)+' · '+date(h.start)+'</option>').join('')+'</select></label>').join('')+'<select aria-label="Temperature source" id=channel>'+[1,2,3,4,5,6,7,8].map(n=>'<option value='+n+(n===channel?' selected':'')+'>'+esc(sensor(n))+'</option>').join('')+'</select>'+chart(lines,true)
+ view.innerHTML+=cs.map((c,i)=>'<label class="compare">'+dot(i)+(c.info.partial?'Partial':duration(c.stop-c.start))+' · '+average(lines[i].points)+(c.info.rating?' · ★ '+esc(c.info.rating):'')+'<select id=pair'+i+'>'+hist.map(h=>'<option value='+h.id+(h.id===c.id?' selected':'')+'>'+esc(h.info.title)+' · '+date(h.start)+'</option>').join('')+'</select></label>').join('')+'<label>Temperature source<select id=channel>'+[1,2,3,4,5,6,7,8].map(n=>'<option value='+n+(n===channel?' selected':'')+'>'+esc(sensor(n))+'</option>').join('')+'</select></label>'+chart(lines,true)
  graph(lines,[],true);return
  }
  let c=tab==='Live'?active:s.cooks.find(c=>c.id===chosen)
@@ -174,8 +185,9 @@ function input(k,l,v='',type='text'){
  return '<label>'+l+(type==='area'?'<textarea name='+k+'>'+esc(v)+'</textarea>':'<input name='+k+' value="'+esc(v)+'" type='+type+(type==='number'?' step="any"':'')+(k==='rating'?' min=1 max=5':'')+(k==='title'?' required':'')+'>')+'</label>'
 }
 function dialog(title,body,save){
- form.innerHTML='<h2>'+title+'</h2>'+body+'<p role=alert></p><div class=actions>'+btn('cancel','Cancel')+(save?'<button class=primary>Save</button>':'')+'</div>'
+ form.innerHTML='<h2 tabindex="-1" autofocus>'+title+'</h2>'+body+'<p role=alert></p><div class=actions>'+btn('cancel','Cancel')+(save?'<button class=primary>Save</button>':'')+'</div>'
  modal.showModal()
+ modal.scrollTop=0
  form.onsubmit=async e=>{
  e.preventDefault()
  if(!save)return
@@ -200,6 +212,8 @@ document.onclick=e=>{
  let a=b.dataset.a,id=cook?.id,i=cook?.info
  if(!a)return
  const post=data=>api('/change',{action:a,id,...data})
+ if(a==='menu')return dialog('Cook options','<div class="menu">'+btn('apply','Pick cook')+btn('edit','Edit cook details')+btn('end','Finish cook','finish')+'</div>')
+ if(b.closest('.menu'))modal.close()
  if(a==='grill'||a==='signals'){grillView=a==='grill';return refresh()}
  if(a==='positions')dialog('Ambient probe labels','<small>Leave empty until you know which socket corresponds to each position. Labels apply to all history.</small>'+input('one','GMG probe 1',state.positions[0])+input('two','GMG probe 2',state.positions[1]),async d=>{await post(d)})
  if(a==='cancel')return modal.close()
@@ -257,7 +271,7 @@ document.onclick=e=>{
  if(a==='edit')dialog('Cook details',input('title','Name',i.title)+fields.map(([k,l])=>['protein','cut'].includes(k)?'<label>'+l+'<select name='+k+'>'+options(k==='protein'?Object.keys(cuts):[...new Set(Object.values(cuts).flat())].sort(),'Unspecified').replace('<option>'+i[k]+'</option>','<option selected>'+esc(i[k])+'</option>')+'</select></label>':input(k,l,i[k],k==='rating'?'number':['recipe','notes','lessons'].includes(k)?'area':'text')).join('')+'<label>Add photo<input name=file type=file accept="image/*"></label>',async ({file,...info})=>{await post({action:'save',info,photo:await photo(file)})})
  if(a==='start')dialog('Start cook',input('title','Cook name',state.plan?.title),async data=>{await post(data)})
  if(a==='end')dialog('Finish recording?','<p>This closes the journal entry. The smoker is unaffected.</p>',async()=>{await post({});chosen=id;return 'Detail'})
- if(a==='event')dialog('Add event','<select name=kind>'+['Wrap','Sear','Rest','Smoker setting','Flip','Pull','Transport','Slice','Spritz','Note'].map(x=>'<option>'+x+'</option>').join('')+'</select><select name=n><option value=0>Entire cook</option>'+[1,2,3,4].map(n=>'<option value='+n+'>CH '+n+'</option>').join('')+'</select>'+input('note','Details or new setting'),async d=>{await post({n:d.n,note:d.kind+(d.note?' · '+d.note:'')})})
+ if(a==='event')dialog('Add event','<select name=kind aria-label="Event type">'+['Wrap','Sear','Rest','Smoker setting','Flip','Pull','Transport','Slice','Spritz','Note'].map(x=>'<option>'+x+'</option>').join('')+'</select><select name=n aria-label="Event channel"><option value=0>Entire cook</option>'+[1,2,3,4].map(n=>'<option value='+n+'>CH '+n+'</option>').join('')+'</select>'+input('note','Details or new setting'),async d=>{await post({n:d.n,note:d.kind+(d.note?' · '+d.note:'')})})
  if(a.startsWith('probe')){
  let n=+a.slice(5),r=state.rows.find(r=>r.n===n),targets={...i?.targets}
  dialog('Channel '+n,'<p>'+esc(r.status)+' · '+(r.t?date(r.t)+' '+clock(r.t):'No telemetry')+'</p><small>Native limits · '+(r.low??'—')+' / '+(r.high??'—')+' °F</small>'+(id?['Target °F','Alert at or above °F','Alert at or below °F'].map((l,j)=>input('x'+j,l,targets[n]?.[j],'number')).join('')+'<small>Visual alerts while open. Blank disables a threshold. ETA uses the last 10 minutes and a ±25% time window.</small>':'<p>Start a cook to set alerts.</p>'),id?async d=>{targets[n]=Object.values(d).map(x=>x===''?null:+x);await post({action:'save',info:{targets}})}:null)
@@ -279,7 +293,7 @@ function reminders(s){
  $('#reminders').innerHTML=s.cooks.filter(c=>c.info.reviewAt&&c.info.reviewAt<=s.now).map(c=>'<div class="warn row">How was '+esc(c.info.title)+'? '+btn('review'+c.id,'Add photo & comments')+'</div>').join('')
 }
 setInterval(async()=>{
- if(tab==='Live')refresh()
+ if(tab==='Live'&&!modal.open&&document.activeElement?.tagName!=='SELECT')refresh()
  else try{let s=await api('/state');state=s;reminders(s)}catch{}
 },10000)
 window.addEventListener('resize',()=>{if(!modal.open&&tab!=='Journal')refresh()})
