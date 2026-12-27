@@ -113,6 +113,55 @@ def start_live(key,events):
     except Exception as exc:
         events.put(("error","Device check failed ("+type(exc).__name__+"). Check connection and Signals model."))
 
+def windows_clipboard():
+    """Read Unicode text only on an explicit paste action."""
+    import ctypes as ct
+    from ctypes import wintypes
+    user=ct.WinDLL("user32",use_last_error=True)
+    kernel=ct.WinDLL("kernel32",use_last_error=True)
+    user.OpenClipboard.argtypes=[wintypes.HWND]
+    user.GetClipboardData.argtypes=[wintypes.UINT]
+    user.GetClipboardData.restype=wintypes.HANDLE
+    kernel.GlobalLock.argtypes=[wintypes.HANDLE]
+    kernel.GlobalLock.restype=ct.c_void_p
+    kernel.GlobalUnlock.argtypes=[wintypes.HANDLE]
+    for _ in range(8):
+        if user.OpenClipboard(None):
+            try:
+                handle=user.GetClipboardData(13)  # CF_UNICODETEXT
+                if handle:
+                    ptr=kernel.GlobalLock(handle)
+                    if ptr:
+                        try: return ct.wstring_at(ptr)
+                        finally: kernel.GlobalUnlock(handle)
+            finally:
+                user.CloseClipboard()
+        time.sleep(0.04)
+    raise OSError("Windows clipboard unavailable")
+
+
+def powershell_clipboard():
+    import subprocess
+    import os
+    ps=os.path.join(os.environ["SystemRoot"],"System32","WindowsPowerShell","v1.0","powershell.exe")
+    result=subprocess.run([ps,"-NoProfile","-NonInteractive","-Command",
+        "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false); [Console]::Write((Get-Clipboard -Raw))"],
+        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5,check=True,
+        creationflags=subprocess.CREATE_NO_WINDOW)
+    return result.stdout.decode("utf-8-sig")
+
+
+def clipboard_text(tk_read):
+    readers=(windows_clipboard,powershell_clipboard,tk_read) if sys.platform=="win32" else (tk_read,)
+    for reader in readers:
+        try:
+            value=reader()
+            if value and value.strip(): return value
+        except Exception:
+            continue
+    raise OSError("No clipboard text")
+
+
 def paste_key(entry, status, read_clipboard):
     """Replace the entire masked entry without logging or submitting the key."""
     if entry["state"] != "normal":
@@ -120,7 +169,7 @@ def paste_key(entry, status, read_clipboard):
     try:
         value = read_clipboard().strip()
     except Exception:
-        status.config(text="Cannot read clipboard text. Copy the API key and try again.")
+        status.config(text="No clipboard text. Copy the key again. If this persists, close Ember and run Start-Live.cmd from File Explorer.")
         return "break"
     if not value or not all(33 <= ord(c) <= 126 for c in value):
         status.config(text="Copy just the API key without spaces or extra lines.")
@@ -137,7 +186,7 @@ def run():
     from tkinter import messagebox
     import segno
     win=tk.Tk()
-    win.title("Ember  |  Home Wi-Fi")
+    win.title("Ember  |  Home Wi-Fi  ·  Windows paste")
     bg="#f6f5ef"
     win.configure(bg=bg,padx=22,pady=16)
     win.resizable(False,False)
@@ -170,7 +219,7 @@ def run():
     key=tk.Entry(key_row,show="*",font=("Consolas",13),width=34,exportselection=False)
     key.pack(side="left",fill="x",expand=True,ipady=5)
     def paste(event=None):
-        return paste_key(key,status,win.clipboard_get)
+        return paste_key(key,status,lambda:clipboard_text(win.clipboard_get))
     paste_button=tk.Button(key_row,text="Paste key",command=paste,padx=10,pady=4,font=("Segoe UI",11))
     paste_button.pack(side="right",padx=(8,0))
     for sequence in ("<<Paste>>","<Control-v>","<Control-V>","<Shift-Insert>"):

@@ -51,3 +51,20 @@ class PasteTests(unittest.TestCase):
         paste_key(entry,status,lambda:"")
         entry.insert.assert_called_once()
         entry.delete.assert_called_once()
+
+    def test_windows_paste_fallback(self):
+        import home
+        from unittest.mock import patch, Mock
+        tk_read=Mock(return_value="test-third")
+        with patch.object(home.sys,"platform","win32"), patch.object(home,"windows_clipboard") as native, patch.object(home,"powershell_clipboard") as ps:
+            native.return_value="test-first"
+            self.assertEqual(home.clipboard_text(tk_read),"test-first")
+            ps.assert_not_called()
+            native.side_effect=OSError()
+            ps.return_value="test-second"
+            self.assertEqual(home.clipboard_text(tk_read),"test-second")
+            tk_read.assert_not_called()
+            ps.return_value=""
+            self.assertEqual(home.clipboard_text(tk_read),"test-third")
+            tk_read.side_effect=RuntimeError()
+            with self.assertRaises(OSError): home.clipboard_text(tk_read)
