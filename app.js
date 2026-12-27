@@ -41,8 +41,9 @@ function graph(lines,events=[],compare=false){
  lo=Math.floor(lo/25)*25;hi=Math.ceil((hi+1)/25)*25
  const x=t=>42+(w-66)*(t-begin)/(end-begin),y=v=>h-30-(h-55)*(v-lo)/(hi-lo)
  ctx.font='12px system-ui';ctx.fillStyle='#647367'
- for(let i=0;i<=4;i++){
-  let v=lo+(hi-lo)*i/4,t=begin+(end-begin)*i/4
+ const ticks=h<140?2:4
+ for(let i=0;i<=ticks;i++){
+  let v=lo+(hi-lo)*i/ticks,t=begin+(end-begin)*i/ticks
   ctx.fillText(Math.round(v)+'°',1,y(v)+4);ctx.fillStyle='#ebeae1';ctx.fillRect(40,y(v),w-60,1);ctx.fillStyle='#647367'
   ctx.fillText(t<7200?Math.round(t/60)+'m':(t/3600).toFixed(1)+'h',x(t)-12,h-5)
  }
@@ -89,12 +90,142 @@ function card(r){
  return '<div class="reading'+(alert?' alert':'')+'"><div class="probe"><b>'+dot(r.n-1)+name+'</b><small>CH '+r.n+(target?' · Target '+target+'°':'')+'</small></div><div class="measure"><b>'+v.toFixed(1)+'°</b><small>'+trend+'</small></div>'+
  (target?'<div class="progress"><i style="background:'+col+';width:'+Math.max(0,Math.min(100,v/target*100))+'%"></i></div><small class="eta">'+(eta.includes(' – ')?'Est. '+eta:eta)+'</small>':'')+'</div>'
 }
+
+// Phone screens use the available viewport, with tap navigation for longer records.
+const phone=()=>matchMedia('(max-width:760px) and (orientation:portrait)').matches
+let pane='',page=0,settingsPage='General'
+function segments(names,current){
+ return '<div class="segments">'+names.map(n=>btn('pane'+n,n,n===current?'selected':'')).join('')+'</div>'
+}
+function paginate(box){
+ const items=[...box.children]
+ if(!items.length)return
+ const height=box.clientHeight
+ if(box.scrollHeight<=height+1){page=0;return}
+ const pages=[[]]
+ let used=0
+ for(const el of items){
+  const size=el.offsetHeight+parseFloat(getComputedStyle(box).rowGap||0)
+  if(used&&used+size>height-55){pages.push([]);used=0}
+  pages.at(-1).push(el);used+=size
+ }
+ page=Math.min(page,pages.length-1)
+ box.replaceChildren(...pages[page])
+ box.insertAdjacentHTML('beforeend','<div class="pagenav">'+(page?btn('prev','‹ Prev'):'<span></span>')+'<small>'+(page+1)+' / '+pages.length+'</small>'+(page+1<pages.length?btn('next','Next ›'):'<span></span>')+'</div>')
+}
+function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals,showGrill){
+ const tabs=live?['Now','Chart','Log','Notes']:['Notes','Chart','Log']
+ if(!tabs.includes(pane)||!c)pane=tabs[0]
+ reminders(state)
+ const title=esc(i?.title||state.plan?.title||'Ready to cook')
+ const commands=live?(c?btn('event','+ Event','primary')+btn('menu','Options'):btn('plan','Choose cook')+btn('start','Start','primary')):btn('back','‹ Journal')+btn('edit','Edit & rate','primary')
+ const subtitle=c?(live?'Recording':' '+date(c.start))+' · '+duration((c.stop||state.now)-c.start)+(i.partial?' · Partial':''):'Automatic detection on'
+ view.innerHTML='<div class="phoneTitle"><h1>'+title+'</h1><small>'+esc(subtitle)+'</small></div>'+
+ (c?segments(tabs,pane):'')+'<div class="stage"></div><div class="commands">'+commands+'</div>'
+ const stage=$('.stage')
+ if(pane==='Now'){
+  stage.innerHTML=grillStrip(state.grill)+(rows.length?'<div class="signals"><div class="cap">Signals · °F <span>'+(state.seen?clock(state.seen):'')+'</span></div>'+rows.map(r=>'<button class="probeTap" data-a="inspect'+r.n+'">'+card(r)+'</button>').join('')+'</div>':'')
+  for(const cls of ['compact','tiny','minimal']){
+   if(stage.scrollHeight>stage.clientHeight+1)stage.classList.add(cls)
+  }
+  if(stage.scrollHeight>stage.clientHeight+1){
+   const probes=[...stage.querySelectorAll('.probeTap')]
+   stage.querySelector('.signals')?.remove()
+   stage.classList.add('pages')
+   stage.append(...probes)
+   paginate(stage)
+  }
+ }else if(pane==='Chart'){
+  stage.innerHTML=(hasGrill&&hasSignals?'<div class="switch">'+btn('signals','Signals',showGrill?'':'selected')+btn('grill','GMG',showGrill?'selected':'')+'</div>':'')+chart(lines)
+  graph(lines,detail.events.map(e=>({...e,t:e.t-c.start})))
+ }else{
+  stage.classList.add('pages')
+  const entries=[]
+  function note(label,value){
+   if(!value)return
+   const chunks=Array.from(String(value))
+   const size=Math.max(45,Math.floor((stage.clientHeight-134)/44)*Math.floor((stage.clientWidth-36)/16))
+   let part=0
+   while(chunks.length){
+    let count=Math.min(chunks.length,size),newlines=0
+    for(let k=0;k<count;k++)if(chunks[k]==='\n'&&++newlines>=Math.max(1,Math.floor((stage.clientHeight-120)/44))){count=k+1;break}
+    entries.push('<div class="note"><small>'+esc(label)+(part++?' · continued':'')+'</small><p class="text">'+esc(chunks.splice(0,count).join(''))+'</p></div>')
+   }
+  }
+  if(pane==='Log'){
+   for(const e of detail.events)note(clock(e.t)+(e.n?' · CH '+e.n:''),e.note)
+  }else{
+   if(!live)entries.push(btn('export','Export JSON','link'))
+   const old=state.cooks.find(x=>x.id===i.mirror)
+   if(old){note('Mirroring',old.info.title);note('Previous lessons',old.info.lessons)}
+   note('Cook',i.title)
+   fields.forEach(([k,l])=>note(l,i[k]))
+   Object.entries(i.targets||{}).forEach(([n,a])=>note('CH '+n,'Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°'))
+   for(const src of detail.photos)entries.push('<img class="photo" alt="Cook photo" src="'+esc(src)+'">')
+  }
+  stage.innerHTML=entries.join('')||'<div class="note">No events recorded yet.</div>'
+  paginate(stage)
+ }
+}
+function phoneSettings(s,active){
+ view.innerHTML='<h1>Settings</h1>'+segments(['General','Signals','GMG'],settingsPage)+'<div class="stage pages"></div>'
+ const box=$('.stage')
+ if(settingsPage==='General')box.innerHTML=panel('Photo reminder','<small>After the cook</small>',btn('delay',s.minutes+' min'))+'<div class="note"><small>Daily snapshot</small><p>'+esc(s.backup||'Pending')+'</p></div><div class="note">Read-only monitoring. Keep native alarms on and verify doneness independently.</div>'
+ if(settingsPage==='Signals')box.innerHTML=s.rows.map(r=>btn('probe'+r.n,'<span>CH '+r.n+' · '+esc(r.label)+'</span><span>'+(active?'Targets & alerts':'Details')+' ›</span>','config')).join('')||'<p>No readings yet.</p>'
+ if(settingsPage==='GMG')box.innerHTML=panel('GMG',esc(s.grill?.status)+'<p>'+esc(sensor(6))+'</p><p>'+esc(sensor(7))+'</p>',btn('positions','Probe labels'))
+ paginate(box)
+}
+function formPages(){
+ if(!phone())return
+ const controls=form.querySelector(':scope > .actions'),save=controls.querySelector('.primary')
+ const pieces=[...form.children].filter(el=>!el.matches('h2,.actions,[role=alert]'))
+ const available=modal.clientHeight-form.querySelector('h2').offsetHeight-controls.offsetHeight-78
+ if(form.scrollHeight+34<=modal.clientHeight+1)return
+ const groups=[[]]
+ let used=0
+ for(const el of pieces){
+  const size=el.offsetHeight+16
+  if(used&&used+size>available-22){groups.push([]);used=0}
+  groups.at(-1).push(el);used+=size
+ }
+ if(groups.length===1)return
+ let current=0
+ const prev=document.createElement('button'),next=document.createElement('button')
+ prev.type=next.type='button'
+ prev.textContent='Back'
+ controls.insertBefore(prev,save);controls.append(next)
+ const step=document.createElement('small')
+ form.querySelector('h2').append(step)
+ function show(index){
+  current=index
+  groups.forEach((items,j)=>items.forEach(el=>el.hidden=j!==index))
+  prev.hidden=!index
+  next.hidden=index===groups.length-1
+  next.textContent='Next'
+  if(save)save.hidden=!next.hidden
+  step.textContent=' · '+(index+1)+' / '+groups.length
+  modal.scrollTop=0
+ }
+ prev.onclick=()=>show(current-1)
+ next.onclick=()=>{
+  for(const node of groups[current]){
+   for(const field of [node,...node.querySelectorAll('input,textarea,select')]){
+    if(field.reportValidity&&!field.reportValidity())return
+   }
+  }
+  show(current+1)
+ }
+ form.onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'&&!next.hidden){e.preventDefault();next.click()}}
+ show(0)
+}
+
 function renderCook(live){
  const c=cook,i=c?.info,rows=state.rows
  const hasGrill=!!detail?.points.some(p=>p[0]>4)
  const hasSignals=!!detail?.points.some(p=>p[0]<=4)
  const showGrill=hasGrill&&(grillView||!hasSignals)
  const lines=(showGrill?[5,6,7,8]:[1,2,3,4]).map(n=>({label:n>4?sensor(n):(live?rows.find(r=>r.n===n)?.label:i.channels?.[n-1])||'CH '+n,color:colors[(n-1)%4],points:c?series(detail,c,n):[]})).filter(l=>l.points.length)
+ if(phone())return phoneCook(live,c,i,rows,lines,hasGrill,hasSignals,showGrill)
  if(live){
   const status=c?'Recording · '+duration(state.now-c.start):'Automatic detection on'
   const controls=c?btn('event','+ Add event','primary')+btn('menu','Cook options ▾'):btn('plan','Choose cook')+btn('start','Start cook','primary')
@@ -138,8 +269,10 @@ function classify(info){
 const fields=[['protein','Meat'],['cut','Cut'],['meat','Cut, pieces, weight & thickness'],['equipment','Smoker & settings'],['recipe','Recipe, rub & method'],['rating','Rating (1–5)'],['notes','Doneness, flavor & texture'],['lessons','What to repeat or change']]
 function list(){
  $('#list').innerHTML=state.cooks.filter(c=>(JSON.stringify(c.info)+date(c.start)).toLowerCase().includes(query.toLowerCase())).map(c=>btn('open'+c.id,'<div class=row><b>'+esc(c.info.title)+'</b><span>'+(c.stop?(c.info.rating?'★ '+esc(c.info.rating)+'/5':'Review cook'):'Recording')+'</span></div><small>'+date(c.start)+' · '+(c.info.partial?'Partial':duration((c.stop||state.now)-c.start))+'</small>','panel list')).join('')||'<p>No matching cooks.</p>'
+ if(phone())paginate($('#list'))
 }
 async function refresh(){
+ view.dataset.screen=tab
  const token=++seq
  try{
  let s=await api('/state')
@@ -152,6 +285,7 @@ async function refresh(){
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab))
  if(tab==='Settings'){
  cook=active
+ if(phone())return phoneSettings(s,active)
  view.innerHTML=heading('Settings','Preferences and connected devices')+
  panel('After the cook','<small>Photo and tasting reminder</small>',btn('delay',s.minutes+' min'))+
  panel('Signals',s.rows.map(r=>btn('probe'+r.n,'<span>CH '+r.n+' · '+esc(r.label)+'</span><span>'+(active?'Targets & alerts':'Details')+' ›</span>','config')).join('')||'<small>No recent readings</small>')+
@@ -160,7 +294,7 @@ async function refresh(){
  }
  if(tab==='Journal'){
  view.innerHTML=heading('Cook journal',s.plan?'Next · '+s.plan.title:'Recipes, results and lessons',btn('plan','Plan next','primary')+btn('import','Import CSV','link'))+'<input id=search type=search aria-label="Search cooks" placeholder="Search cut, recipe, notes or date"><div id=list></div>'
- $('#search').value=query;$('#search').oninput=e=>{query=e.target.value;list()};list();return
+ $('#search').value=query;$('#search').oninput=e=>{query=e.target.value;page=0;list()};list();return
  }
  if(tab==='Compare'){
  const hist=s.cooks.filter(c=>c.stop)
@@ -188,6 +322,8 @@ function dialog(title,body,save){
  form.innerHTML='<h2 tabindex="-1" autofocus>'+title+'</h2>'+body+'<p role=alert></p><div class=actions>'+btn('cancel','Cancel')+(save?'<button class=primary>Save</button>':'')+'</div>'
  modal.showModal()
  modal.scrollTop=0
+ form.onkeydown=null
+ formPages()
  form.onsubmit=async e=>{
  e.preventDefault()
  if(!save)return
@@ -198,7 +334,7 @@ function dialog(title,body,save){
  finally{submit.disabled=false}
  }
 }
-function go(name){tab=name;range=0;window.scrollTo(0,0);refresh()}
+function go(name){page=0;pane='';tab=name;range=0;window.scrollTo(0,0);refresh()}
 async function photo(file){
  if(!file?.size)return ''
  const img=await createImageBitmap(file),c=document.createElement('canvas'),ratio=Math.min(1,1440/Math.max(img.width,img.height))
@@ -212,6 +348,16 @@ document.onclick=e=>{
  let a=b.dataset.a,id=cook?.id,i=cook?.info
  if(!a)return
  const post=data=>api('/change',{action:a,id,...data})
+ if(a==='prev'||a==='next'){page=Math.max(0,page+(a==='prev'?-1:1));return tab==='Journal'?list():refresh()}
+ if(a.startsWith('pane')){
+  if(tab==='Settings')settingsPage=a.slice(4)
+  else pane=a.slice(4)
+  page=0;return refresh()
+ }
+ if(a.startsWith('inspect')){
+  const r=state.rows.find(x=>x.n===+a.slice(7))
+  return dialog('Channel '+r.n,card(r)+'<p>'+esc(r.status)+' · '+(r.t?clock(r.t):'No reading')+'</p><small>Estimated times use recent trends. Keep native alarms enabled.</small>')
+ }
  if(a==='menu')return dialog('Cook options','<div class="menu">'+btn('apply','Pick cook')+btn('edit','Edit cook details')+btn('end','Finish cook','finish')+'</div>')
  if(b.closest('.menu'))modal.close()
  if(a==='grill'||a==='signals'){grillView=a==='grill';return refresh()}
@@ -244,7 +390,7 @@ document.onclick=e=>{
  mirrored=!!old
  title.value=old?.title??draft[0]
  meat.value=old?.meat??draft[1]
- $('#preview').textContent=[old?.equipment,old?.recipe,old?.lessons].filter(Boolean).join(' · ')
+ $('#preview').textContent=phone()?'':[old?.equipment,old?.recipe,old?.lessons].filter(Boolean).join(' · ')
  }
  function filter(){
  const last=copy.value
@@ -284,17 +430,22 @@ document.onclick=e=>{
 view.onchange=e=>{
  let k=e.target.id,v=+e.target.value
  if(k==='channel')channel=v
- if(k==='range')range=v
+ if(k==='range'){range=v;e.target.blur()}
  if(k.startsWith('pair'))pair[+k.at(-1)]=v
  refresh()
 }
 refresh()
 function reminders(s){
- $('#reminders').innerHTML=s.cooks.filter(c=>c.info.reviewAt&&c.info.reviewAt<=s.now).map(c=>'<div class="warn row">How was '+esc(c.info.title)+'? '+btn('review'+c.id,'Add photo & comments')+'</div>').join('')
+ const due=s.cooks.filter(c=>c.info.reviewAt&&c.info.reviewAt<=s.now)
+ if(phone()){
+  $('#reminders').innerHTML=due.length&&(tab==='Journal'||tab==='Detail'&&pane==='Notes'||tab==='Live'&&(!pane||pane==='Now'))?btn('review'+due[0].id,'Review '+esc(due[0].info.title)+(due.length>1?' + '+(due.length-1):''),'reviewDue'):''
+  return
+ }
+ $('#reminders').innerHTML=due.map(c=>'<div class="warn row">How was '+esc(c.info.title)+'? '+btn('review'+c.id,'Add photo & comments')+'</div>').join('')
 }
 setInterval(async()=>{
  if(tab==='Live'&&!modal.open&&document.activeElement?.tagName!=='SELECT')refresh()
  else try{let s=await api('/state');state=s;reminders(s)}catch{}
 },10000)
-window.addEventListener('resize',()=>{if(!modal.open&&tab!=='Journal')refresh()})
+window.addEventListener('resize',()=>{if(!modal.open&&document.activeElement?.id!=='search')refresh()})
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js')

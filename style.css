@@ -134,3 +134,111 @@ form .actions button,.menu button{flex:1}
  .list .row span{display:block;margin-top:6px}
  .status span{font-size:12px;letter-spacing:0}
 }
+@media(max-width:760px) and (orientation:portrait){
+ [hidden]{display:none!important}
+ body{height:100dvh;display:flex;flex-direction:column}
+ header,main,section,.stage,#list,.stage>.panel,section[data-screen=Compare]>.panel{min-height:0}
+ header{flex:none}
+ header div{height:44px}
+ strong{font-size:22px}
+ strong img{width:29px}
+ nav{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom))}
+ nav button{min-height:49px}
+ main{flex:1;display:flex;flex-direction:column;padding-top:10px;padding-bottom:calc(65px + env(safe-area-inset-bottom))}
+ footer{display:none}
+ section,.stage,#list{display:flex;flex-direction:column;flex:1;gap:9px}
+ section>*:not(.stage,#list,.panel),.stage>*:not(.panel){flex-shrink:0}
+ section h1{font-size:28px;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .phoneTitle small{display:block;font-size:13px;margin-top:2px}
+ .segments,.commands,.pagenav{display:flex;gap:5px}
+ .segments{background:#e5e9e1;border-radius:13px;padding:3px;gap:1px}
+ .segments button,.commands button{flex:1}
+ .segments button{padding:4px 1px;min-height:44px;border:0;background:none;color:#526256}
+ .segments .selected{background:#fffefa;color:var(--ink);box-shadow:0 1px 4px #10201014}
+ .commands{gap:9px}
+ .pit{padding:12px 18px}
+ .pit>div:first-child b{font-size:34px;margin:0}
+ .pit small{font-size:13px}
+ .ambient div+div{margin-top:8px}
+ .signals{padding:0 14px}
+ .cap{display:flex;justify-content:space-between;padding:10px 0 2px}
+ .probeTap{padding:0;display:block;width:100%;border:none;background:none;text-align:left;border-radius:0;font-weight:400}
+ .probeTap+.probeTap{border-top:1px solid var(--line)}
+ .probeTap .reading{padding:8px 0;gap:3px 10px}
+ .probeTap .alert{background:#ffe2ca;margin:0}
+ .probe b,.inactive span,.ambient span,.config span:first-child{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+ .probe,.ambient span{min-width:0}
+ .probeTap .measure b{font-size:24px}
+ .inactive{border:0}
+ .stage.compact .probeTap .reading{padding:5px 0}
+ .stage.compact .pit{padding:8px 15px}
+ .stage.compact .cap{padding:5px 0 0}
+ .stage.tiny .progress,.stage.tiny .eta,.stage.minimal .cap{display:none}
+ .stage.tiny .pit>div:first-child b{font-size:28px}
+ .stage.tiny .probeTap .reading{padding:3px 0}
+ .stage.minimal .measure small,.stage.minimal .probe small{display:none}
+ .stage.minimal .pit{display:flex;justify-content:space-between;align-items:center}
+ .stage.minimal .ambient div+div{margin-top:0}
+ .stage.minimal .pit>div:first-child b{font-size:23px}
+ .stage.minimal .ambient b{font-size:17px}
+ .stage.minimal .ambient{min-width:0;width:55%}
+ .stage.minimal .pit>div:first-child{flex-shrink:0}
+ .stage.pages>.probeTap{background:var(--paper);padding:0 12px}
+ .stage .probeTap .alert{padding:4px 5px}
+ .stage .probeTap .reading{border-radius:8px}
+ .stage .probeTap .alert .measure small{color:#713109}
+ .stage.pages>.config span:last-child{flex-shrink:0}
+ .stage .switch{margin:0;width:100%;padding:0;background:none}
+ .stage .switch button{min-height:44px;padding:4px 8px}
+ .stage>.panel,section[data-screen=Compare]>.panel{display:flex;flex-direction:column;flex:1;margin:0;padding:12px;gap:4px}
+ .stage canvas:not([hidden]),section[data-screen=Compare] canvas:not([hidden]){flex:1;min-height:0;margin:0;height:0}
+ .legend{margin:0;gap:5px 12px;font-size:12px;max-height:42px;overflow:hidden}
+ .legend span{max-width:46%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ #hover{font-size:12px;min-height:36px}
+ .stage h2,section[data-screen=Compare] h2{font-size:20px}
+ .stage .row select{margin:0}
+ .pages,#list{gap:0}
+ .pages>*{flex:none!important}
+ .pages .note,.pages>.panel,.pages>.config{padding:13px 12px;border-bottom:1px solid var(--line);background:var(--paper);border-radius:0;margin:0}
+ .pages .note p{line-height:22px}
+ .pages .photo{margin:0;width:100%;height:calc(100% - 52px);object-fit:contain}
+ .pagenav{flex:none;justify-content:space-between;align-items:center;margin-top:auto;padding-top:4px}
+ .pagenav button,.pagenav span{min-height:44px;width:85px;padding:4px}
+ .list{flex:none;margin:0;border-radius:0;padding:13px;border-width:0 0 1px}
+ .list small{margin-top:4px;font-size:13px}
+ .list .row{display:flex;flex-wrap:nowrap}
+ .list .row b{font-size:19px;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+ .list .row span{margin:0;font-size:12px}
+ #search{margin:0}
+ section[data-screen=Journal]>.row .actions{margin:0}
+ section[data-screen=Journal]>.row small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:88vw}
+ section[data-screen=Compare] label{margin:0;font-size:13px}
+ section[data-screen=Compare] select{margin:2px 0 0;min-height:44px}
+ .reviewDue,aside:not(:empty){padding:5px 10px;width:100%;border:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:#ffdfbc;border-radius:10px;margin:0 0 5px}
+ aside:not(:empty){font-size:13px;flex:none}
+ dialog{max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 18px);padding:15px}
+ dialog h2{font-size:21px}
+ dialog label{margin:9px 0}
+ form .actions{position:static;padding:4px 0;margin-top:6px}
+ form .actions button{padding:8px}
+ form>small{display:block;font-size:13px}
+ .filters{gap:6px}
+ .filters select{padding-left:6px}
+}
+@media(max-width:760px) and (orientation:portrait) and (max-height:690px){
+ main{padding-top:6px;padding-bottom:calc(59px + env(safe-area-inset-bottom))}
+ section,.stage:not(.pages){gap:6px}
+ section h1{font-size:23px}
+ header div{height:36px}
+ nav button{min-height:44px;padding:2px}
+ .phoneTitle{display:flex;align-items:center;justify-content:space-between;gap:5px}
+ .phoneTitle small{flex-shrink:0;font-size:11px}
+ .segments button,.commands button{font-size:13px}
+ .stage>.panel,section[data-screen=Compare]>.panel{padding:9px}
+ section[data-screen=Compare]>.row small,section[data-screen=Compare] h2{display:none}
+ .stage .row select{padding:6px}
+ .stage h2{font-size:18px}
+ .pit{padding:9px 12px}
+ .list{padding:9px}
+}
+
