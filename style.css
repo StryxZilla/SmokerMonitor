@@ -257,3 +257,8 @@ form .actions button,.menu button{flex:1}
  .traces{font-size:11px;gap:2px}
  .traces output{padding-left:0}
 }
+.pitIdle{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px;border-radius:16px;background:#e8eae4;color:#526055;font-size:13px}
+.pitIdle b,.dim{opacity:.65}
+.switch button.dim small{display:block;font-size:10px;line-height:1.1}
+.switch button:disabled{cursor:default}
+@media(max-width:380px){.reading .probe small{font-size:11px}.pitIdle{padding:10px}}
