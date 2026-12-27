@@ -241,4 +241,19 @@ form .actions button,.menu button{flex:1}
  .pit{padding:9px 12px}
  .list{padding:9px}
 }
-
+.traces{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px 4px;font-size:13px}
+.traces span,.traces output{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.traces output{font-variant-numeric:tabular-nums;color:var(--soft);padding-left:14px}
+.traces .dot,.dash{width:8px;height:8px;margin-right:5px}
+.dash{display:inline-block;height:0;border-bottom:2px dashed currentColor;vertical-align:middle}
+@media(max-width:760px) and (orientation:portrait){
+ .traces{font-size:12px;line-height:1.25;gap:4px}
+ .stage .panel:has(.traces) #hover{min-height:18px}
+ .stage .switch button{padding:4px 6px}
+}
+@media(max-height:620px) and (orientation:portrait){
+ .stage .panel:has(.traces) h2{display:none}
+ .stage .panel:has(.traces) .row{justify-content:flex-end}
+ .traces{font-size:11px;gap:2px}
+ .traces output{padding-left:0}
+}
