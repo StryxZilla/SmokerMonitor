@@ -1,0 +1,157 @@
+import sqlite3, json, time, csv, io, math, hashlib
+from devices import Demo,timestamp
+
+class Journal:
+    def __init__(self,file):
+        self.db=d=sqlite3.connect(file,check_same_thread=False)
+        d.row_factory=sqlite3.Row
+        self.q=d.execute
+        d.executescript("""
+        pragma journal_mode=WAL;
+        create table if not exists cooks(id integer primary key,start real,stop real,info text);
+        create unique index if not exists active on cooks((1)) where stop is null;
+        create table if not exists samples(source text,n int,t real,v real,cook int,meta text,primary key(source,n,t));
+        create index if not exists trace on samples(cook,t);
+        create table if not exists events(cook int,t real,n int,note text);
+        create table if not exists photos(id integer primary key,cook int,img text);
+        create table if not exists requests(t real);
+        create table if not exists settings(k text primary key,v text);
+        pragma user_version=1;
+        """)
+    def get(self,k,fallback=None):
+        r=self.q("select v from settings where k=?",(k,)).fetchone()
+        return json.loads(r[0]) if r else fallback
+    def set(self,k,v):
+        self.q("insert or replace into settings values(?,?)",(k,json.dumps(v)))
+    def reserve(self,t):
+        self.q("delete from requests where t<=?",(t-86400,))
+        count,last=self.q("select count(*),max(t) from requests").fetchone()
+        if count>=2900 or (last and t-last<21) or t<self.get("retry",0): return False
+        self.q("insert into requests values(?)",(t,))
+        return True
+    def active(self):
+        return self.q("select * from cooks where stop is null").fetchone()
+    def create(self,t,title,stop=None,**info):
+        return self.q("insert into cooks(start,stop,info) values(?,?,?)",(t,stop,json.dumps(dict(title=title,**info)))).lastrowid
+    def ingest(self,rows,t):
+        active=self.active()
+        cid=active["id"] if active else None
+        self.set("rows",rows)
+        self.set("seen",t)
+        fresh=[r for r in rows if r["v"] is not None]
+        for r in fresh:
+            self.q("insert or ignore into samples values(?,?,?,?,?,?)",("device",r["n"],r["t"],r["v"],cid,json.dumps(r)))
+        if not active:
+            since=max(t-900,self.get("pause",0))
+            for r in fresh:
+                series=self.q("select t,v from samples where cook is null and n=? and t>=? order by t",(r["n"],since)).fetchall()
+                if len(series)>=3 and series[-1][0]-series[0][0]>=60 and (series[-1][1]-series[0][1]>=3 or min(x[1] for x in series[-3:])>=140):
+                    start=self.q("select min(t) from samples where cook is null and t>=?",(since,)).fetchone()[0]
+                    plan=self.get("plan") or {"title":"Detected cook"}
+                    cid=self.create(start,**plan)
+                    self.set("plan",None)
+                    self.q("update samples set cook=? where cook is null and t>=?",(cid,start))
+                    break
+        elif fresh:
+            self.set("gap",False)
+        else:
+            last=self.q("select max(t) from samples where cook=?",(cid,)).fetchone()[0] or active["start"]
+            if t-last>=120 and not self.get("gap"):
+                self.q("insert into events values(?,?,0,'Telemetry gap')",(cid,last))
+                self.set("gap",True)
+            if t-last>=1800:
+                self.finish(cid,last,t)
+        return 21 if cid else 60 if fresh else 300
+    def finish(self,cid,stop,now):
+        data=json.loads(self.q("select info from cooks where id=?",(cid,)).fetchone()[0])
+        data["reviewAt"]=now+60*self.get("minutes",30)
+        self.q("update cooks set stop=?,info=? where id=?",(stop,json.dumps(data),cid))
+
+    def seed(self,t):
+        if self.q("select count(*) from cooks").fetchone()[0]: return
+        for days,title,rate,rating in [(7,"Oak smoked brisket",.9,5),(3,"Pepper crust brisket",1.12,4),(0,"Sunday brisket",1,None)]:
+            start=t-days*86400-96*60
+            end=start+4*3600 if days else t
+            source=Demo(start)
+            cid=self.create(start,title,end if days else None,meat="Beef brisket · 9 lb",equipment="GMG pellet smoker",recipe="Coarse pepper, kosher salt and oak pellets",rating=rating,notes=("Juicy flat with a peppery bark." if days else ""),targets={"1":[165,160,None],"2":[165,160,None],"3":[230,265,200]})
+            for tick in range(start,end+1,30):
+                for r in source.read(tick):
+                    if r["v"] is not None:
+                        self.q("insert into samples values(?,?,?,?,?,?)",("device",r["n"],r["t"],round(r["v"]*(rate if r["n"]<3 else 1),1),cid,json.dumps(r)))
+            self.q("insert into events values(?,?,0,?)",(cid,start+3180,"Spritz · apple cider"))
+        self.set("epoch",start)
+    def archive(self,title,content):
+        rows=csv.reader(io.StringIO(content.lstrip("\ufeff")))
+        header=next(rows)
+        if not 2<=len(header)<=5: raise ValueError()
+        samples={}
+        for row in rows:
+            if not row: continue
+            t=timestamp(row[0].strip())
+            if not 0<t<4102444800 or len(row)!=len(header): raise ValueError()
+            for n,cell in enumerate(row[1:],1):
+                if cell.strip().upper() in ("","NO PROBE","--","N/A"): continue
+                v=float(cell)
+                if not math.isfinite(v): raise ValueError()
+                samples[n,t]=v
+        times=[t for n,t in samples]
+        source=hashlib.sha256(str(sorted(samples.items())).encode()).hexdigest()
+        if self.q("select 1 from samples where source=?",(source,)).fetchone(): raise ValueError()
+        cid=self.create(min(times),title,max(times),channels=header[1:])
+        self.db.executemany("insert into samples values(?,?,?,?,?,?)",[(source,n,t,v,cid,"{}") for (n,t),v in samples.items()])
+        return cid
+    def detail(self,cid):
+        return dict(points=[list(r) for r in self.q("select n,t,v from samples where cook=? order by t",(cid,))],
+                    events=[dict(r) for r in self.q("select * from events where cook=? order by t desc",(cid,))],
+                    photos=[r[0] for r in self.q("select img from photos where cook=?",(cid,))])
+    def state(self,t):
+        rows=self.get("rows",[])
+        for r in rows:
+            if r["v"] is not None and t-r["t"]>90: r.update(v=None,status="Stale")
+        cooks=[dict(id=i,start=s,stop=e,info=json.loads(j)) for i,s,e,j in self.q("select * from cooks order by start desc")]
+        return dict(minutes=self.get("minutes",30),plan=self.get("plan"),rows=rows,cooks=cooks,now=t,seen=self.get("seen"),error=self.get("error"),next=self.get("next"),backup=self.get("backup"))
+    def change(self,b):
+        action=b["action"]
+        now=time.time()
+        if action=="import": return self.archive(b["title"],b["csv"])
+        if action=="delay":
+            delay=int(b["minutes"])
+            if not 0<=delay<=10080: raise ValueError()
+            self.set("minutes",delay)
+            return 0
+        if action=="plan":
+            plan={}
+            if b.get("copy"):
+                old=json.loads(self.q("select info from cooks where id=? and stop is not null",(int(b["copy"]),)).fetchone()[0])
+                plan={k:old[k] for k in ("recipe","equipment","targets","meat") if k in old}
+                plan["mirror"]=int(b["copy"])
+            plan.update(title=b["title"],meat=b["meat"] or plan.get("meat",""))
+            if b.get("current"):
+                row=self.active()
+                if not row or row["id"]!=b["current"]: raise ValueError()
+                self.q("update cooks set info=? where id=?",(json.dumps({**json.loads(row["info"]),**plan}),row["id"]))
+                return row["id"]
+            self.set("plan",plan)
+            return 0
+        if action=="start":
+            self.set("gap",False)
+            plan=self.get("plan") or {}
+            self.set("plan",None)
+            return self.create(now,**{**plan,"title":b["title"] or "New cook"})
+        cid=int(b["id"])
+        _,start,stop,info=self.q("select * from cooks where id=?",(cid,)).fetchone()
+        if action=="end" and not stop:
+            self.finish(cid,now,now)
+            self.set("pause",now+1800)
+        elif action=="save":
+            data=json.loads(info)
+            data.update(b["info"])
+            if stop and (b.get("photo") or data.get("notes") or data.get("rating") or b.get("reviewed")):
+                data.pop("reviewAt",None)
+            self.q("update cooks set info=? where id=?",(json.dumps(data),cid))
+            if b.get("photo","").startswith("data:image/jpeg;base64,"):
+                self.q("insert into photos(cook,img) values(?,?)",(cid,b["photo"]))
+        elif action=="event" and not stop:
+            self.q("insert into events values(?,?,?,?)",(cid,now,int(b["n"]),b["note"]))
+        else: raise ValueError()
+        return cid
