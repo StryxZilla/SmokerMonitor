@@ -334,7 +334,12 @@ def run():
     status=label("Waiting for a key. You can test phone pairing first.")
     def launch_dashboard():
         if not open_dashboard():
-            messagebox.showinfo("Ember", "Windows could not open the browser. Open Ember Dashboard.url in the app folder or visit "+DASHBOARD_URL)
+            dashboard.config(text="Copy dashboard address")
+            def copy_address():
+                win.clipboard_clear()
+                win.clipboard_append(DASHBOARD_URL)
+                dashboard.config(text="Copied. Paste in your browser.")
+            dashboard.config(command=copy_address)
     dashboard=button("Open PC dashboard",launch_dashboard)
     dashboard.config(state="disabled")
     label("2   Pair one iPhone on trusted home Wi-Fi. HTTP traffic is unencrypted. Never enter a key on the phone.")
