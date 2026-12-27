@@ -1,0 +1,10 @@
+data/
+*.db*
+*.sqlite*
+.env*
+*.key
+*.csv
+__pycache__/
+*.log
+*.secret
+.venv/
