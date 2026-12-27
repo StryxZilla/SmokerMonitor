@@ -1,6 +1,10 @@
 const $=s=>document.querySelector(s), view=$('section'), modal=$('dialog'), form=$('form')
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
-let grillView=false
+let chartSource='signals'
+try{chartSource=localStorage.getItem('ember.chartSource')||'signals'}catch{}
+function sourceButtons(){
+ return '<div class="switch">'+[['signals','Signals'],['grill','GMG'],['both','Both']].map(([key,label])=>btn(key,label,chartSource===key?'selected':'')).join('')+'</div>'
+}
 function sensor(n){
  if(n<5)return 'Signals '+n
  const pos=state.positions?.[n-6]
@@ -52,7 +56,8 @@ function graph(lines,events=[],compare=false){
   ctx.fillStyle='#738276';ctx.fillRect(x(e.t),19,1,h-49);const start=Math.min(w-80,x(e.t)+3);if(start>lastLabel+80){ctx.fillText(e.note.slice(0,11),start,13);lastLabel=start}
  }
  for(let l of lines){
-  ctx.strokeStyle=ctx.fillStyle=l.color;ctx.lineWidth=2.5;ctx.beginPath()
+  ctx.setLineDash(l.n===8?[6,4]:[])
+  ctx.strokeStyle=ctx.fillStyle=l.color;ctx.lineWidth=l.n>=5?1.8:2.5;ctx.beginPath()
   let prev
   for(let [,t,v] of l.points)if(t>=begin){
    if(prev==null||t-prev>120){ctx.moveTo(x(t),y(v));ctx.fillRect(x(t)-2,y(v)-2,4,4)}
@@ -61,17 +66,34 @@ function graph(lines,events=[],compare=false){
   }
   ctx.stroke()
  }
+ const baseline=ctx.getImageData(0,0,canvas.width,canvas.height)
  canvas.onpointerdown=canvas.onpointermove=e=>{
+  ctx.putImageData(baseline,0,0)
   let t=Math.max(begin,Math.min(end,begin+(e.offsetX-42)/(w-66)*(end-begin)))
-  $('#hover').textContent=duration(t)+' · '+lines.map(l=>{
+  ctx.fillStyle='#253b3280'
+  ctx.fillRect(x(t),19,1,h-49)
+  const values=lines.map(l=>{
    let p=l.points.reduce((a,b)=>Math.abs(b[1]-t)<Math.abs(a[1]-t)?b:a,[0,Infinity])
-   return l.label+' '+(Math.abs(p[1]-t)<90?p[2].toFixed(1)+'°':'—')
-  }).join(' · ')
+   if(Math.abs(p[1]-t)>=90||p[1]<begin)return '—'
+   ctx.fillStyle=l.color
+   ctx.beginPath();ctx.arc(x(p[1]),y(p[2]),3.2,0,2*Math.PI);ctx.fill()
+   return p[2].toFixed(1)+'°'
+  })
+  if(compare)$('#hover').textContent=duration(t)+' · '+lines.map((l,i)=>l.label+' '+values[i]).join(' · ')
+  else{
+   $('#hover').textContent=duration(t)+' elapsed · °F'
+   document.querySelectorAll('.traces output').forEach((el,i)=>el.textContent=values[i])
+  }
  }
 }
 function series(d,c,n){return d.points.filter(p=>p[0]===n).map(([i,t,v])=>[i,t-c.start,v])}
 function chart(lines,compare=false){
- return panel(compare?'Elapsed time · °F':'Temperature','<div class="actions legend">'+(compare?'':lines.map(l=>'<span><i class=dot style="background:'+l.color+'"></i>'+esc(l.label)+'</span>').join(''))+'</div><canvas aria-label="Temperature history"></canvas><div id=hover>Trace the graph for readings</div>',compare?'':'<select id=range aria-label="Time range">'+[0,3600,1800].map((v,i)=>'<option value='+v+(range===v?' selected':'')+'>'+['Full cook','Last hour','Last 30 min'][i]+'</option>').join('')+'</select>')
+ const latest=Math.max(...lines.map(l=>l.points.at(-1)?.[1]??0))
+ const legend=compare?'':'<div class="traces">'+lines.map(l=>{
+  const label=l.n<5?l.label:['GMG pit','GMG 1','GMG 2','Setpoint'][l.n-5]
+  return '<div title="'+esc(l.label)+'"><span><i class="'+(l.n===8?'dash':'dot')+'" style="color:'+l.color+';background:'+l.color+'"></i>'+esc(label)+'</span><output>'+(latest-l.points.at(-1)[1]<90?l.points.at(-1)[2].toFixed(1)+'°':'—')+'</output></div>'
+ }).join('')+'</div>'
+ return panel(compare?'Elapsed time · °F':'Temperature',legend+'<canvas aria-label="Temperature history"></canvas><div id=hover>Drag to inspect · °F</div>',compare?'':'<select id=range aria-label="Time range">'+[0,3600,1800].map((v,i)=>'<option value='+v+(range===v?' selected':'')+'>'+['Full cook','Last hour','Last 30 min'][i]+'</option>').join('')+'</select>')
 }
 function card(r){
  const [target,high,low]=cook?.info.targets?.[r.n]||[],v=r.v,col=colors[r.n-1]
@@ -113,7 +135,7 @@ function paginate(box){
  box.replaceChildren(...pages[page])
  box.insertAdjacentHTML('beforeend','<div class="pagenav">'+(page?btn('prev','‹ Prev'):'<span></span>')+'<small>'+(page+1)+' / '+pages.length+'</small>'+(page+1<pages.length?btn('next','Next ›'):'<span></span>')+'</div>')
 }
-function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals,showGrill){
+function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals){
  const tabs=live?['Now','Chart','Log','Notes']:['Notes','Chart','Log']
  if(!tabs.includes(pane)||!c)pane=tabs[0]
  reminders(state)
@@ -136,7 +158,7 @@ function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals,showGrill){
    paginate(stage)
   }
  }else if(pane==='Chart'){
-  stage.innerHTML=(hasGrill&&hasSignals?'<div class="switch">'+btn('signals','Signals',showGrill?'':'selected')+btn('grill','GMG',showGrill?'selected':'')+'</div>':'')+chart(lines)
+  stage.innerHTML=(hasGrill&&hasSignals?sourceButtons():'')+chart(lines)
   graph(lines,detail.events.map(e=>({...e,t:e.t-c.start})))
  }else{
   stage.classList.add('pages')
@@ -223,9 +245,14 @@ function renderCook(live){
  const c=cook,i=c?.info,rows=state.rows
  const hasGrill=!!detail?.points.some(p=>p[0]>4)
  const hasSignals=!!detail?.points.some(p=>p[0]<=4)
- const showGrill=hasGrill&&(grillView||!hasSignals)
- const lines=(showGrill?[5,6,7,8]:[1,2,3,4]).map(n=>({label:n>4?sensor(n):(live?rows.find(r=>r.n===n)?.label:i.channels?.[n-1])||'CH '+n,color:colors[(n-1)%4],points:c?series(detail,c,n):[]})).filter(l=>l.points.length)
- if(phone())return phoneCook(live,c,i,rows,lines,hasGrill,hasSignals,showGrill)
+ const source=!hasGrill?'signals':!hasSignals?'grill':chartSource
+ const channels=source==='both'?[1,2,3,4,5,6,7,8]:source==='grill'?[5,6,7,8]:[1,2,3,4]
+ const palette=[...colors,'#2148ad','#b2367d','#168899','#535d59']
+ const lines=channels.map(n=>({
+  n,color:palette[n-1],points:c?series(detail,c,n):[],
+  label:n>4?sensor(n):(live?rows.find(r=>r.n===n)?.label:i.channels?.[n-1])||'CH '+n
+ })).filter(l=>l.points.length)
+ if(phone())return phoneCook(live,c,i,rows,lines,hasGrill,hasSignals)
  if(live){
   const status=c?'Recording · '+duration(state.now-c.start):'Automatic detection on'
   const controls=c?btn('event','+ Add event','primary')+btn('menu','Cook options ▾'):btn('plan','Choose cook')+btn('start','Start cook','primary')
@@ -235,7 +262,7 @@ function renderCook(live){
  }else{
   view.innerHTML=btn('back','← Journal','link')+heading(i.title,date(c.start)+' · '+clock(c.start)+' · '+duration(c.stop-c.start)+(i.partial?' · Partial record':''),btn('edit','Edit & rate','primary')+btn('export','Export JSON'))
  }
- if(c&&hasGrill&&hasSignals)view.innerHTML+='<div class=switch>'+btn('signals','Signals',showGrill?'':'selected')+btn('grill','GMG',showGrill?'selected':'')+'</div>'
+ if(c&&hasGrill&&hasSignals)view.innerHTML+=sourceButtons()
  if(!c)return
  if(i.mirror){
  let old=state.cooks.find(x=>x.id===i.mirror)
@@ -360,7 +387,11 @@ document.onclick=e=>{
  }
  if(a==='menu')return dialog('Cook options','<div class="menu">'+btn('apply','Pick cook')+btn('edit','Edit cook details')+btn('end','Finish cook','finish')+'</div>')
  if(b.closest('.menu'))modal.close()
- if(a==='grill'||a==='signals'){grillView=a==='grill';return refresh()}
+ if(['signals','grill','both'].includes(a)){
+  chartSource=a
+  try{localStorage.setItem('ember.chartSource',a)}catch{}
+  return refresh()
+ }
  if(a==='positions')dialog('Ambient probe labels','<small>Leave empty until you know which socket corresponds to each position. Labels apply to all history.</small>'+input('one','GMG probe 1',state.positions[0])+input('two','GMG probe 2',state.positions[1]),async d=>{await post(d)})
  if(a==='cancel')return modal.close()
  if(a==='back')return go('Journal')
