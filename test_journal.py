@@ -74,3 +74,38 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError): self.j.archive("Invalid",data.replace("-06:00",""))
     def test_mock(self):
         self.assertIsNone(Demo(self.t).read()[-1]["v"])
+    def test_grill(self):
+        from grill import decode
+        status=dict(powerState=1,temp=243,probe1_temp=217,probe2_temp=607,grill_set_temp=225)
+        rows=decode(status,self.t)
+        self.assertEqual([r["v"] for r in rows],[243,217,None,225])
+        self.assertFalse(decode(dict(status,powerState=0),self.t))
+        for t in range(self.t-60,self.t+1,30):
+            self.j.ingest(decode(status,t),t,"gmg","Connected")
+        cid=self.j.active()["id"]
+        self.j.ingest([self.row()],self.t)
+        self.assertEqual({n for n,t,v in self.j.detail(cid)["points"]},{1,5,6,8})
+        self.assertEqual(self.j.state(self.t+91)["grill"]["rows"],[])
+        self.j.ingest([],self.t+95,"gmg","Offline")
+        self.assertTrue(self.j.active())
+    def test_setpoint_alone(self):
+        from grill import decode
+        for t in range(self.t-60,self.t+1,30):
+            self.j.ingest(decode(dict(powerState=1,grill_set_temp=225),t),t,"gmg")
+        self.assertFalse(self.j.active())
+    def test_plan_categories(self):
+        self.j.change(dict(action="plan",title="Roast",protein="Beef",cut="Brisket",meat="4 lb"))
+        self.j.change(dict(action="start",title="Roast"))
+        info=self.j.state(self.t)["cooks"][0]["info"]
+        self.assertEqual((info["protein"],info["cut"]),("Beef","Brisket"))
+    def test_grill_reconnect(self):
+        from grill import LocalGrill
+        from unittest.mock import Mock
+        grill=Mock()
+        grill.status.side_effect=[TimeoutError(),dict(powerState=1,temp=211)]
+        find=Mock(return_value=[grill])
+        adapter=LocalGrill(find)
+        with self.assertRaises(TimeoutError): adapter.read()
+        self.assertEqual(adapter.read()[0][0]["v"],211)
+        self.assertEqual(find.call_count,2)
+        self.assertEqual(len(grill.method_calls),2)

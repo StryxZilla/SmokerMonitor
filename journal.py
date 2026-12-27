@@ -1,4 +1,5 @@
 import sqlite3, json, time, csv, io, math, hashlib
+from grill import MockGrill
 from devices import Demo,timestamp
 
 class Journal:
@@ -33,17 +34,21 @@ class Journal:
         return self.q("select * from cooks where stop is null").fetchone()
     def create(self,t,title,stop=None,**info):
         return self.q("insert into cooks(start,stop,info) values(?,?,?)",(t,stop,json.dumps(dict(title=title,**info)))).lastrowid
-    def ingest(self,rows,t):
+    def ingest(self,rows,t,source="device",status=None):
         active=self.active()
         cid=active["id"] if active else None
-        self.set("rows",rows)
-        self.set("seen",t)
+        if source=="gmg":
+            self.set("grill",dict(rows=rows,status=status,t=t))
+        else:
+            self.set("rows",rows)
+            self.set("seen",t)
         fresh=[r for r in rows if r["v"] is not None]
         for r in fresh:
-            self.q("insert or ignore into samples values(?,?,?,?,?,?)",("device",r["n"],r["t"],r["v"],cid,json.dumps(r)))
+            self.q("insert or ignore into samples values(?,?,?,?,?,?)",(source,r["n"],r["t"],r["v"],cid,json.dumps(r)))
         if not active:
             since=max(t-900,self.get("pause",0))
             for r in fresh:
+                if r["n"]==8: continue
                 series=self.q("select t,v from samples where cook is null and n=? and t>=? order by t",(r["n"],since)).fetchall()
                 if len(series)>=3 and series[-1][0]-series[0][0]>=60 and (series[-1][1]-series[0][1]>=3 or min(x[1] for x in series[-3:])>=140):
                     start=self.q("select min(t) from samples where cook is null and t>=?",(since,)).fetchone()[0]
@@ -52,10 +57,10 @@ class Journal:
                     self.set("plan",None)
                     self.q("update samples set cook=? where cook is null and t>=?",(cid,start))
                     break
-        elif fresh:
+        elif any(r["n"]!=8 for r in fresh):
             self.set("gap",False)
         else:
-            last=self.q("select max(t) from samples where cook=?",(cid,)).fetchone()[0] or active["start"]
+            last=self.q("select max(t) from samples where n!=8 and cook=?",(cid,)).fetchone()[0] or active["start"]
             if t-last>=120 and not self.get("gap"):
                 self.q("insert into events values(?,?,0,'Telemetry gap')",(cid,last))
                 self.set("gap",True)
@@ -80,6 +85,15 @@ class Journal:
                         self.q("insert into samples values(?,?,?,?,?,?)",("device",r["n"],r["t"],round(r["v"]*(rate if r["n"]<3 else 1),1),cid,json.dumps(r)))
             self.q("insert into events values(?,?,0,?)",(cid,start+3180,"Spritz · apple cider"))
         self.set("epoch",start)
+    def demo_grill(self):
+        if self.get("mockGrillSeeded"): return
+        for cid,start,end in self.q("select id,start,stop from cooks where id<=3 and id in (select cook from samples where source='device')").fetchall():
+            mock=MockGrill(start,{1:220,2:245,3:230}[cid])
+            for tick in range(int(start),int(end or min(time.time(),start+86400))+1,30):
+                for r in mock.read(tick)[0]:
+                    self.q("insert or ignore into samples values('gmg',?,?,?,?,?)",(r["n"],r["t"],r["v"],cid,json.dumps(r)))
+        self.set("mockGrillSeeded",True)
+
     def archive(self,title,content):
         rows=csv.reader(io.StringIO(content.lstrip("\ufeff")))
         header=next(rows)
@@ -109,11 +123,17 @@ class Journal:
         for r in rows:
             if r["v"] is not None and t-r["t"]>90: r.update(v=None,status="Stale")
         cooks=[dict(id=i,start=s,stop=e,info=json.loads(j)) for i,s,e,j in self.q("select * from cooks order by start desc")]
-        return dict(minutes=self.get("minutes",30),plan=self.get("plan"),rows=rows,cooks=cooks,now=t,seen=self.get("seen"),error=self.get("error"),next=self.get("next"),backup=self.get("backup"))
+        grill=self.get("grill")
+        if grill and t-grill["t"]>90:
+            grill.update(rows=[],status="Stale")
+        return dict(positions=self.get("positions",["",""]),grill=grill,minutes=self.get("minutes",30),plan=self.get("plan"),rows=rows,cooks=cooks,now=t,seen=self.get("seen"),error=self.get("error"),next=self.get("next"),backup=self.get("backup"))
     def change(self,b):
         action=b["action"]
         now=time.time()
         if action=="import": return self.archive(b["title"],b["csv"])
+        if action=="positions":
+            self.set("positions",[str(b[k]).strip()[:30] for k in ("one","two")])
+            return 0
         if action=="delay":
             delay=int(b["minutes"])
             if not 0<=delay<=10080: raise ValueError()
@@ -125,7 +145,7 @@ class Journal:
                 old=json.loads(self.q("select info from cooks where id=? and stop is not null",(int(b["copy"]),)).fetchone()[0])
                 plan={k:old[k] for k in ("recipe","equipment","targets","meat") if k in old}
                 plan["mirror"]=int(b["copy"])
-            plan.update(title=b["title"],meat=b["meat"] or plan.get("meat",""))
+            plan.update(title=b["title"],meat=b["meat"] or plan.get("meat",""),protein=b.get("protein",""),cut=b.get("cut",""))
             if b.get("current"):
                 row=self.active()
                 if not row or row["id"]!=b["current"]: raise ValueError()

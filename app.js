@@ -1,5 +1,19 @@
 const $=s=>document.querySelector(s), view=$('section'), modal=$('dialog'), form=$('form')
 const esc=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;')
+let grillView=false
+function sensor(n){
+ if(n<5)return 'Signals '+n
+ const pos=state.positions?.[n-6]
+ return ['GMG pit','GMG probe 1','GMG probe 2','GMG setpoint'][n-5]+(pos?' · '+pos:'')
+}
+function grillStrip(g){
+ if(!g)return ''
+ return '<div class="strip">'+(g.rows.length?g.rows.map(r=>'<div><small>'+esc(sensor(r.n))+'</small><b>'+(r.v==null?'—':r.v+'°')+'</b></div>').join(''):'<small>GMG · '+esc(g.status)+'</small>')+'</div>'
+}
+function average(points){
+ if(!points.length)return 'No readings'
+ return (points.reduce((total,p)=>total+p[2],0)/points.length).toFixed(1)+'°F avg'
+}
 const colors=['#dc5620','#167c74','#97701d','#7864c3'],dot=i=>'<i class=dot style="background:'+colors[i]+'"></i>'
 const clock=t=>new Date(t*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})
 const date=t=>new Date(t*1000).toLocaleDateString([],{month:'short',day:'numeric',year:'numeric'})
@@ -59,6 +73,7 @@ function card(r){
  const [target,high,low]=cook?.info.targets?.[r.n]||[],v=r.v,col=colors[r.n-1]
  let trend='Waiting for trend',eta='Set target',pts=cook?series(detail,cook,r.n):[]
  pts=pts.filter(p=>p[1]>=pts.at(-1)[1]-600)
+ for(let j=pts.length-1;j>0;j--)if(pts[j][1]-pts[j-1][1]>120){pts=pts.slice(j);break}
  if(v!=null&&pts.length>=3&&pts.at(-1)[1]-pts[0][1]>=180&&pts.every((p,i)=>!i||p[1]-pts[i-1][1]<=120)){
   let rate=60*(v-pts[0][2])/(pts.at(-1)[1]-pts[0][1])
   trend=(rate>0?'+':'')+rate.toFixed(2)+'°/min'
@@ -66,15 +81,19 @@ function card(r){
   if(target)eta=v>=target?'Target reached':rate<.08||m>720?'ETA uncertain':clock(state.now+m*45)+' – '+clock(state.now+m*75)
  }else if(target)eta='ETA pending'
  const alert=v!=null&&(r.alarm||(high!=null&&v>=high)||(low!=null&&v<=low))
- return btn('probe'+r.n,'<div>'+dot(r.n-1)+'CH '+r.n+' · '+esc(r.label)+'</div><div class=num>'+(v==null?'—':v.toFixed(1)+'<small> °F</small>')+'</div><small>'+(v==null?esc(r.status):trend)+'</small><div class=bar><div style="background:'+col+';width:'+Math.max(0,Math.min(100,target&&v!=null?v/target*100:0))+'%"></div></div><small>'+(v==null?'No live data':(target?'Target '+target+'°':'No target')+'<br>'+eta)+'</small>'+(alert?'<div class=warn>Temperature alert</div>':''),'card'+(v==null?' muted':''))
+ return '<div class="card'+(v==null?' muted':'')+'">'+'<div>'+dot(r.n-1)+'CH '+r.n+' · '+esc(r.label)+'</div><div class=num>'+(v==null?'—':v.toFixed(1)+'<small> °F</small>')+'</div><small>'+(v==null?esc(r.status):trend)+'</small><div class=bar><div style="background:'+col+';width:'+Math.max(0,Math.min(100,target&&v!=null?v/target*100:0))+'%"></div></div><small>'+(v==null?'No live data':(target?'Target '+target+'°':'No target')+'<br>'+eta)+'</small>'+(alert?'<div class=warn>Temperature alert</div>':'')+'</div>'
 }
 function renderCook(live){
  const c=cook,i=c?.info,rows=state.rows
- const lines=[1,2,3,4].map(n=>({label:(live?rows.find(r=>r.n===n)?.label:i.channels?.[n-1])||'CH '+n,color:colors[n-1],points:c?series(detail,c,n):[]})).filter(l=>l.points.length)
+ const hasGrill=!!detail?.points.some(p=>p[0]>4)
+ const hasSignals=!!detail?.points.some(p=>p[0]<=4)
+ const showGrill=hasGrill&&(grillView||!hasSignals)
+ const lines=(showGrill?[5,6,7,8]:[1,2,3,4]).map(n=>({label:n>4?sensor(n):(live?rows.find(r=>r.n===n)?.label:i.channels?.[n-1])||'CH '+n,color:colors[(n-1)%4],points:c?series(detail,c,n):[]})).filter(l=>l.points.length)
  view.innerHTML=(live?'<span class=badge>'+ (c?'● Recording':'Monitoring')+'</span> '+(state.seen?'<small> Last poll '+clock(state.seen)+'</small>':''):btn('back','← Journal'))+
  heading(i?.title||state.plan?.title||'Waiting for a cook',c?date(c.start)+' · '+clock(c.start)+' · '+duration((c.stop||state.now)-c.start)+(i.partial?' · Partial record':''):'Automatic detection is on',c?(live?btn('apply','Pick cook'):'')+btn('edit',live?'Details':'Edit & rate')+(live?btn('end','Finish')+btn('event','+ Event','primary'):btn('export','Export JSON')):btn('start','Start cook','primary'))+
- (live?'<div class=grid>'+rows.map(card).join('')+'</div>':'')
- view.innerHTML+='<div class="row line"><small>Next · '+esc(state.plan?.title||'No cook planned')+'</small><div class=actions>'+btn('plan','Plan next')+btn('delay','Reminder · '+state.minutes+' min')+'</div></div>'
+ (live?grillStrip(state.grill)+(rows.length?'<div class=grid>'+rows.map(card).join('')+'</div>':''):'')
+ if(live&&!c)view.innerHTML+=btn('plan','Choose cook')
+ if(c&&hasGrill&&hasSignals)view.innerHTML+='<div class=switch>'+btn('signals','Signals',showGrill?'':'selected')+btn('grill','GMG',showGrill?'selected':'')+'</div>'
  if(!c)return
  if(i.mirror){
  let old=state.cooks.find(x=>x.id===i.mirror)
@@ -84,7 +103,28 @@ function renderCook(live){
  panel('Cook notes',fields.map(([k,l])=>i[k]?'<div class=line><small>'+l+'</small><p class=text>'+esc(i[k])+'</p></div>':'').join('')+Object.entries(i.targets||{}).map(([n,a])=>'<p>CH '+n+' · Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°</p>').join('')+detail.photos.map(p=>'<img class=photo alt="Cook photo" src="'+esc(p)+'">').join(''))
  graph(lines,detail.events.map(e=>({...e,t:e.t-c.start})))
 }
-const fields=[['meat','Cut, pieces, weight & thickness'],['equipment','Smoker & settings'],['recipe','Recipe, rub & method'],['rating','Rating (1–5)'],['notes','Doneness, flavor & texture'],['lessons','What to repeat or change']]
+const cuts={
+ Beef:['Brisket','Tri-tip','Chuck roast','Short ribs','Ribs','Ribeye','Prime rib','Steak','Tenderloin','Sirloin','Picanha','Other'],
+ Pork:['Shoulder','Pork butt','Baby back ribs','Spare ribs','Ribs','Tenderloin','Loin','Belly','Chops','Ham','Other'],
+ Chicken:['Whole','Breast','Thighs','Wings','Drumsticks','Other'],
+ Turkey:['Whole','Breast','Thighs','Wings','Other'],
+ Lamb:['Leg','Rack','Shoulder','Chops','Other'],
+ Venison:['Backstrap','Shoulder','Tenderloin','Other'],
+ Fish:['Salmon','Trout','Fillet','Whole','Other'],Other:['Sausage','Other']
+}
+function options(values,any){
+ return '<option value="">'+any+'</option>'+values.map(v=>'<option>'+esc(v)+'</option>').join('')
+}
+function classify(info){
+ const norm=v=>v.toLowerCase().replace(/[^a-z0-9]/g,'')
+ const text=norm([info.meat,info.title].join(' '))
+ const found=info.protein||Object.keys(cuts).find(k=>text.includes(norm(k)))
+ const choices=cuts[found]||Object.values(cuts).flat()
+ const cut=info.cut||[...choices].sort((a,b)=>b.length-a.length).find(k=>text.includes(norm(k)))
+ const owners=Object.keys(cuts).filter(k=>cuts[k].includes(cut))
+ return {protein:found||(owners.length===1?owners[0]:''),cut:cut||''}
+}
+const fields=[['protein','Meat'],['cut','Cut'],['meat','Cut, pieces, weight & thickness'],['equipment','Smoker & settings'],['recipe','Recipe, rub & method'],['rating','Rating (1–5)'],['notes','Doneness, flavor & texture'],['lessons','What to repeat or change']]
 function list(){
  $('#list').innerHTML=state.cooks.filter(c=>(JSON.stringify(c.info)+date(c.start)).toLowerCase().includes(query.toLowerCase())).map(c=>btn('open'+c.id,'<div class=row><b>'+esc(c.info.title)+'</b><span>'+(c.stop?(c.info.rating?'★ '+esc(c.info.rating)+'/5':'Review cook'):'Recording')+'</span></div><small>'+date(c.start)+' · '+(c.info.partial?'Partial':duration((c.stop||state.now)-c.start))+' · '+esc(c.info.meat)+'</small>','panel list')).join('')||'<p>No matching cooks.</p>'
 }
@@ -94,13 +134,21 @@ async function refresh(){
  let s=await api('/state')
  if(token!==seq)return
  state=s; reminders(s)
- $('#mode').textContent=s.mode==='demo'?'Demo data':'Signals'
- $('#backup').textContent=s.backup?'Daily snapshot · '+s.backup:''
+ $('#mode').textContent=s.mode==='demo'?'Demo data':'Live mode'
+ $('#backup').textContent=tab==='Settings'&&s.backup?'Daily snapshot · '+s.backup:''
  let active=s.cooks.find(c=>!c.stop)
  $('aside').textContent=[s.error,...s.rows.filter(r=>r.v!=null&&(r.alarm||active?.info.targets?.[r.n]?.some((x,i)=>x!=null&&(i===1?r.v>=x:i===2&&r.v<=x)))).map(r=>'CH '+r.n+' alert · '+r.v+'°F')].filter(Boolean).join(' · ')
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab))
+ if(tab==='Settings'){
+ cook=active
+ view.innerHTML=heading('Settings','Preferences and connected devices')+
+ panel('After the cook','<small>Photo and tasting reminder</small>',btn('delay',s.minutes+' min'))+
+ panel('Signals',s.rows.map(r=>'<div class="line row"><span>CH '+r.n+' · '+esc(r.label)+'</span>'+btn('probe'+r.n,active?'Targets & alerts':'Details')+'</div>').join('')||'<small>No recent readings</small>')+
+ panel('Green Mountain Grills','<p>'+esc(s.grill?.status)+'</p><small>Ambient probes · '+esc(s.positions[0]||'Probe 1')+' / '+esc(s.positions[1]||'Probe 2')+'</small>',btn('positions','Probe labels'))
+ return
+ }
  if(tab==='Journal'){
- view.innerHTML=heading('Cook journal','Recipes, results and lessons',btn('import','Import CSV'))+'<input id=search placeholder="Search cut, recipe, notes or date"><div id=list></div>'
+ view.innerHTML=heading('Cook journal',s.plan?'Next · '+s.plan.title:'Recipes, results and lessons',btn('import','Import CSV')+btn('plan','Plan next','primary'))+'<input id=search placeholder="Search cut, recipe, notes or date"><div id=list></div>'
  $('#search').value=query;$('#search').oninput=e=>{query=e.target.value;list()};list();return
  }
  if(tab==='Compare'){
@@ -112,7 +160,7 @@ async function refresh(){
  if(token!==seq)return
  pair=cs.map(c=>c.id)
  let lines=cs.map((c,i)=>({label:c.info.title,color:colors[i],points:series(ds[i],c,channel)}))
- view.innerHTML+=cs.map((c,i)=>'<label>'+dot(i)+duration(c.stop-c.start)+' · ★ '+esc(c.info.rating||'Unrated')+'<select id=pair'+i+'>'+hist.map(h=>'<option value='+h.id+(h.id===c.id?' selected':'')+'>'+esc(h.info.title)+' · '+date(h.start)+'</option>').join('')+'</select></label>').join('')+'<select id=channel>'+[1,2,3,4].map(n=>'<option value='+n+(n===channel?' selected':'')+'>Channel '+n+'</option>').join('')+'</select>'+chart(lines,true)
+ view.innerHTML+=cs.map((c,i)=>'<label>'+dot(i)+duration(c.stop-c.start)+' · '+average(lines[i].points)+' · ★ '+esc(c.info.rating||'Unrated')+'<select id=pair'+i+'>'+hist.map(h=>'<option value='+h.id+(h.id===c.id?' selected':'')+'>'+esc(h.info.title)+' · '+date(h.start)+'</option>').join('')+'</select></label>').join('')+'<select aria-label="Temperature source" id=channel>'+[1,2,3,4,5,6,7,8].map(n=>'<option value='+n+(n===channel?' selected':'')+'>'+esc(sensor(n))+'</option>').join('')+'</select>'+chart(lines,true)
  graph(lines,[],true);return
  }
  let c=tab==='Live'?active:s.cooks.find(c=>c.id===chosen)
@@ -152,6 +200,8 @@ document.onclick=e=>{
  let a=b.dataset.a,id=cook?.id,i=cook?.info
  if(!a)return
  const post=data=>api('/change',{action:a,id,...data})
+ if(a==='grill'||a==='signals'){grillView=a==='grill';return refresh()}
+ if(a==='positions')dialog('Ambient probe labels','<small>Leave empty until you know which socket corresponds to each position. Labels apply to all history.</small>'+input('one','GMG probe 1',state.positions[0])+input('two','GMG probe 2',state.positions[1]),async d=>{await post(d)})
  if(a==='cancel')return modal.close()
  if(a==='back')return go('Journal')
  if(a.startsWith('open')){chosen=+a.slice(4);return go(state.cooks.find(c=>c.id===chosen).stop?'Detail':'Live')}
@@ -161,16 +211,50 @@ document.onclick=e=>{
  }
  if(a==='delay')dialog('Photo & tasting reminder','<p>Applies to future finishes. Set 0 for immediate review. Appears in Ember when open or on return.</p><label>Minutes after finish<input name=minutes type=number min=0 max=10080 required value='+state.minutes+'></label>',async d=>{await post(d)})
  if(a==='apply'||a==='plan'){
- let base=a==='apply'?i:state.plan
- dialog(a==='apply'?'Choose this cook':'Plan the next cook','<label>Mirror a finished cook<select name=copy><option value="">Custom cook</option>'+state.cooks.filter(c=>c.stop).map(c=>'<option value='+c.id+'>'+esc(c.info.title)+' · '+date(c.start)+' · ★ '+esc(c.info.rating||'—')+'</option>').join('')+'</select></label>'+input('title','What are you cooking?',base?.title)+input('meat','Cut, weight & pieces',base?.meat)+'<p id=preview></p><small>Copies recipe, smoker settings and targets. Verify probe assignments. '+(a==='plan'?'Applies on the next manual or automatic start.':'Replaces these details on this recording.')+'</small>',async d=>{await post({...d,action:'plan',current:a==='apply'?id:null})})
- form.elements.copy.onchange=e=>{
- const old=state.cooks.find(c=>c.id===+e.target.value)?.info
- form.elements.title.value=old?.title||''
- form.elements.meat.value=old?.meat||''
+ const base=a==='apply'?i:state.plan
+ const history=state.cooks.filter(c=>c.stop).map(c=>({...c,...classify(c.info)}))
+ dialog(a==='apply'?'Choose this cook':'Plan the next cook',
+ '<div class=filters><label>Meat (optional)<select name=protein>'+options(Object.keys(cuts),'Any meat')+'</select></label><label>Cut (optional)<select name=cut></select></label></div>'+
+ '<label>Mirror a finished cook<select name=copy></select></label><small id=count aria-live=polite></small>'+
+ input('title','What are you cooking?',base?.title)+input('meat','Weight, pieces & other details',base?.meat)+
+ '<p id=preview></p><small>Mirroring copies recipe, smoker settings and targets. Verify probe assignments. '+(a==='plan'?'Applies on the next manual or automatic start.':'Replaces these details on this recording.')+'</small>',
+ async d=>{
+ const old=history.find(c=>c.id===+d.copy)
+ await post({...d,protein:d.protein||old?.protein||'',cut:d.cut||old?.cut||'',action:'plan',current:a==='apply'?id:null})
+ })
+ const {protein,cut,copy,title,meat}=form.elements
+ let draft=[title.value,meat.value],mirrored=false
+ function choose(){
+ const old=history.find(c=>c.id===+copy.value)?.info
+ if(!mirrored)draft=[title.value,meat.value]
+ mirrored=!!old
+ title.value=old?.title??draft[0]
+ meat.value=old?.meat??draft[1]
  $('#preview').textContent=[old?.equipment,old?.recipe,old?.lessons].filter(Boolean).join(' · ')
  }
+ function filter(){
+ const last=copy.value
+ const matches=history.filter(c=>(!protein.value||c.protein===protein.value)&&(!cut.value||c.cut===cut.value))
+ copy.innerHTML='<option value="">Custom cook</option>'+matches.map(c=>'<option value='+c.id+'>'+esc(c.info.title)+' · '+date(c.start)+' · ★ '+esc(c.info.rating||'—')+'</option>').join('')
+ if(matches.some(c=>c.id===+last))copy.value=last
+ else if(last)choose()
+ $('#count').textContent=matches.length?matches.length+' matching cook'+(matches.length===1?'':'s'):'No matches. Try another filter or create a custom cook.'
  }
- if(a==='edit')dialog('Cook details',input('title','Name',i.title)+fields.map(([k,l])=>input(k,l,i[k],k==='rating'?'number':['recipe','notes','lessons'].includes(k)?'area':'text')).join('')+'<label>Add photo<input name=file type=file accept="image/*"></label>',async ({file,...info})=>{await post({action:'save',info,photo:await photo(file)})})
+ function updateCuts(){
+ const prev=cut.value
+ const choices=cuts[protein.value]||[...new Set(Object.values(cuts).flat())].sort()
+ cut.innerHTML=options(choices,'Any cut')
+ if(choices.includes(prev))cut.value=prev
+ filter()
+ }
+ protein.onchange=updateCuts;cut.onchange=filter;copy.onchange=choose
+ protein.value=base?.protein||''
+ updateCuts()
+ cut.value=base?.cut||''
+ filter()
+ if(base?.mirror&&history.some(c=>c.id===base.mirror)){copy.value=String(base.mirror);mirrored=!!copy.value}
+ }
+ if(a==='edit')dialog('Cook details',input('title','Name',i.title)+fields.map(([k,l])=>['protein','cut'].includes(k)?'<label>'+l+'<select name='+k+'>'+options(k==='protein'?Object.keys(cuts):[...new Set(Object.values(cuts).flat())].sort(),'Unspecified').replace('<option>'+i[k]+'</option>','<option selected>'+esc(i[k])+'</option>')+'</select></label>':input(k,l,i[k],k==='rating'?'number':['recipe','notes','lessons'].includes(k)?'area':'text')).join('')+'<label>Add photo<input name=file type=file accept="image/*"></label>',async ({file,...info})=>{await post({action:'save',info,photo:await photo(file)})})
  if(a==='start')dialog('Start cook',input('title','Cook name',state.plan?.title),async data=>{await post(data)})
  if(a==='end')dialog('Finish recording?','<p>This closes the journal entry. The smoker is unaffected.</p>',async()=>{await post({});chosen=id;return 'Detail'})
  if(a==='event')dialog('Add event','<select name=kind>'+['Wrap','Sear','Rest','Smoker setting','Flip','Pull','Transport','Slice','Spritz','Note'].map(x=>'<option>'+x+'</option>').join('')+'</select><select name=n><option value=0>Entire cook</option>'+[1,2,3,4].map(n=>'<option value='+n+'>CH '+n+'</option>').join('')+'</select>'+input('note','Details or new setting'),async d=>{await post({n:d.n,note:d.kind+(d.note?' · '+d.note:'')})})
@@ -200,5 +284,3 @@ setInterval(async()=>{
 },10000)
 window.addEventListener('resize',()=>{if(!modal.open&&tab!=='Journal')refresh()})
 if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js')
-
-

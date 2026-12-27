@@ -1,14 +1,14 @@
 # Ember • personal smoker journal
 
-A single-user Python 3.11+ application with SQLite and a mobile web interface. No pip dependencies. All device operations are read-only. Keep native alarms on and verify temperatures independently. No grill control, remote notifications or safety decisions.
+A single-user Python 3.11+ application with SQLite and a mobile web interface. No required pip dependencies for demo or Signals. All device operations are read-only. Keep native alarms on and verify temperatures independently. No grill control, remote notifications or safety decisions.
 
 ## First run
 
 From this folder run `python app.py` or double-click Start.cmd on Windows. Open http://127.0.0.1:8787/ and keep the terminal open. Stop with Ctrl+C. Demo mode creates synthetic brisket sessions in data/demo.db. To reset the simulation, stop the app and move the demo.db file and any matching -wal and -shm files together to a separate private folder. The live database is independent.
 
-* Tap a channel to set a target and visual high or low alerts. These settings do not change native alarms. The foreground Live screen refreshes every ten seconds. Times use the browser’s zone. Rate uses the endpoints of up to ten recent minutes with at least three minutes of history. ETA extrapolates this rate with a ±25% time illustration. Stalls, changing settings and carryover can invalidate it.
-* Use **Plan next** to name the next manual or automatically detected cook. Pick a finished entry to copy its meat, method, equipment and channel settings. Check assignments before relying on them. **Pick cook** applies a template to a recording already underway. Events, photos, reviews and ratings stay with the original. Details lets you refine the new recipe or add photos.
-* **Reminder** on Live sets the delay for future finishes from zero to 10,080 minutes. Default 30 minutes. Automatic endings count from detection. The in-app banner persists across restarts until reviewed. Use it to take a photo, rate the meal and record comments. Save a blank review to dismiss. Saving a rating, photo or notes on a finished cook also clears its reminder.
+* Open Settings → Signals to set a target and visual high or low alerts. These settings do not change native alarms. The foreground Live screen refreshes every ten seconds. Times use the browser’s zone. Rate uses the endpoints of up to ten recent minutes with at least three minutes of history. ETA extrapolates this rate with a ±25% time illustration. Stalls, changing settings and carryover can invalidate it.
+* Use **Journal → Plan next** to name the next manual or automatically detected cook. Pick a finished entry to copy its meat, method, equipment and channel settings. Check assignments before relying on them. **Pick cook** applies a template to a recording already underway. Events, photos, reviews and ratings stay with the original. Details lets you refine the new recipe or add photos.
+* **Settings → After the cook** sets the delay for future finishes from zero to 10,080 minutes. Default 30 minutes. Automatic endings count from detection. The in-app banner persists across restarts until reviewed. Use it to take a photo, rate the meal and record comments. Save a blank review to dismiss. Saving a rating, photo or notes on a finished cook also clears its reminder.
 * Journal searches text and displayed dates. Choose a finished cook to edit or download JSON with points, notes, events and photos. Compare aligns two sessions at elapsed zero. Check that the selected channel means the same thing in both. Gaps over two minutes break lines.
 
 ## Connecting one Signals
@@ -37,4 +37,16 @@ Use one always-on process with automatic restart and persistent local disk. Run 
 
 ## Development
 
-Run `python -m unittest -v`. devices.py adapters implement read() returning normalized per-channel records. journal.py owns storage, session detection and plans. app.py schedules polling, backups and same-origin HTTP routes. Future GMG ingestion should use its own source identity and distinguish actual pit from setpoint. Home Assistant can later consume a dedicated authenticated read-only status endpoint. Neither integration is active.
+Run `python -m unittest -v`. devices.py adapters implement read() returning normalized per-channel records. journal.py owns storage, session detection and plans. app.py schedules polling, backups and same-origin HTTP routes. Home Assistant can later consume a dedicated authenticated read-only status endpoint. Home Assistant is not connected.
+
+## Choosing a cook
+
+Pick cook attaches a recipe to the current session. Journal → Plan next queues it for the next recording. Optional Meat and Cut selectors narrow prior cooks independently or together. When a category is missing, the picker looks for known terms in the title and meat details. Edit older entries to correct missing or ambiguous categories. Leave both filters open to see everything.
+
+## Green Mountain Grills (optional)
+
+Install the [local Wi-Fi client](https://github.com/y3klab/gmg-local) with `python -m pip install --target data/vendor gmg-local==0.3.1`. The adapter calls only discovery and status. Run `python app.py --gmg-only` without a Signals key or `python app.py --live` for both. Both use live.db. Stop any previous instance before switching modes. Demo generates separate synthetic grill readings.
+
+The computer and powered grill need local Wi-Fi reachability. Discovery requires exactly one compatible grill. Set GMG_IP to its local address in the service environment for directed discovery. Automatic retries run every minute while unavailable, and status is requested every 20 seconds while cooking. Server-mode and controller compatibility need physical verification. No grill settings are sent.
+
+Switch graphs on Live or in a journal entry. Compare shows session duration and arithmetic mean of the selected samples. JSON channel IDs 5–8 indicate pit, probe 1, probe 2 and setpoint respectively. The setpoint cannot trigger detection. GMG readings use receipt time. Missing data is excluded. Ambient values outside 1–525°F are suppressed as suspect because unplugged readings vary by controller. Confirm both sockets against the grill before trusting labels. Settings → Probe labels applies globally, including past cooks. Keep the sockets consistent and use event notes to document changes.

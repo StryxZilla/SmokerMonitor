@@ -5,6 +5,7 @@ from urllib.error import HTTPError
 from email.utils import parsedate_to_datetime
 from devices import Signals,Demo
 from journal import Journal
+from grill import LocalGrill, MockGrill
 
 root=Path(__file__).resolve().parent
 lock=threading.RLock()
@@ -26,6 +27,16 @@ def retry_after(exc,now):
     except ValueError:
         try: return parsedate_to_datetime(value).timestamp()-now
         except Exception: return 60
+
+def poll_grill(grill):
+    while True:
+        try:
+            rows,status=grill.read()
+        except Exception:
+            rows,status=[],"Unreachable · retrying"
+        with lock,j.db:
+            j.ingest(rows,time.time(),"gmg",status)
+        time.sleep(20 if rows else 60)
 
 def poll():
     failures=0
@@ -104,14 +115,23 @@ class Handler(BaseHTTPRequestHandler):
         self.send(cid)
 
 if __name__=="__main__":
-    mode="live" if "--live" in sys.argv or "--check" in sys.argv else "demo"
+    mode="live" if any(arg in sys.argv for arg in ("--live","--check","--gmg-only")) else "demo"
     folder=root/"data"
     folder.mkdir(exist_ok=True)
     server=ThreadingHTTPServer(("127.0.0.1",8787),Handler)
     j=Journal(folder/(mode+".db"))
+    grill=source=None
     if mode=="demo":
-        with j.db: j.seed(int(time.time())//30*30)
+        with j.db:
+            j.seed(int(time.time())//30*30)
+            j.demo_grill()
         source=Demo(j.get("epoch"))
+        grill=MockGrill(j.get("epoch"))
+    elif "--gmg-only" in sys.argv:
+        with j.db:
+            j.set("rows",[])
+            j.set("seen",None)
+            j.set("error",None)
     else:
         key=os.environ.pop("THERMOWORKS_KEY","") or getpass.getpass("ThermoWorks key (hidden): ").strip()
         if not key or not all(33<=ord(c)<=126 for c in key): sys.exit("Invalid key format")
@@ -130,6 +150,21 @@ if __name__=="__main__":
             print("Account reachable. Recognized numeric limits follow if present.")
             limits(account)
             sys.exit()
-    threading.Thread(target=poll,daemon=True).start()
+    if mode=="live":
+        sys.path.append(str(folder/"vendor"))
+        try:
+            from gmg_local import discover
+            grill=LocalGrill(discover,os.getenv("GMG_IP") or None)
+        except ImportError:
+            if not source: sys.exit("Install gmg-local first. See README.")
+        with j.db: j.set("grill",dict(rows=[],t=time.time(),status="Connecting" if grill else "Adapter not installed"))
+    if source: threading.Thread(target=poll,daemon=True).start()
+    if grill: threading.Thread(target=poll_grill,args=(grill,),daemon=True).start()
+    if not source:
+        def daily():
+            while True:
+                with lock: backup()
+                time.sleep(3600)
+        threading.Thread(target=daily,daemon=True).start()
     print(mode,"http://127.0.0.1:8787",flush=True)
     server.serve_forever()
