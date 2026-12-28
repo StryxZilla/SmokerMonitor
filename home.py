@@ -344,6 +344,12 @@ def run():
     key.focus_set()
     def connect(saved=None):
         secret=saved or key.get().strip()
+        if not secret and vault.KEY_FILE.exists():
+            try:
+                secret=vault.load()
+            except (ValueError,OSError):
+                status.config(text="Cannot unlock the saved key. Paste it once to replace it.")
+                return
         key.delete(0,"end")
         if not secret or not all(33<=ord(c)<=126 for c in secret):
             status.config(text="Enter a valid key without spaces or control characters.")
@@ -405,7 +411,7 @@ def run():
                 saved_status.config(text="Saved key retained." if vault.KEY_FILE.exists() else "")
                 key.config(state="normal")
                 paste_button.config(state="normal")
-                connect_button.config(state="normal")
+                connect_button.config(state="normal",text="Retry with saved key" if vault.KEY_FILE.exists() else "Connect Signals")
             elif kind=="ready":
                 if remember.get():
                     try:
@@ -448,7 +454,8 @@ def run():
 if __name__=="__main__":
     if "--self-test" in sys.argv:
         import tkinter as tk
-        import gmg_local, push
+        import gmg_local, push, ssl
+        ssl.create_default_context()
         win=tk.Tk()
         win.withdraw()
         tk.PhotoImage(file=str(root/"192.png"))
@@ -456,5 +463,29 @@ if __name__=="__main__":
             if not (root/f).is_file(): raise FileNotFoundError(f)
         Journal(":memory:").db.close()
         win.destroy()
+    elif "--check-cloud" in sys.argv:
+        # Read-only hardware check with the same request ledger as the launcher.
+        app.j=Journal(vault.KEY_FILE.parent/"live.db")
+        secret=vault.load()
+        if not secret: sys.exit(2)
+        source=Signals(secret)
+        try:
+            for endpoint in ("me","devices"):
+                with app.j.db:
+                    if not app.j.reserve(time.time()): sys.exit(3)
+                if endpoint=="me":
+                    with app.j.db:
+                        app.j.configure_polling(source.fetch(endpoint))
+                    time.sleep(max(22,app.j.spacing()))
+                elif len(source.read())!=4: sys.exit(4)
+        except HTTPError as exc:
+            if exc.code==429:
+                with app.j.db:
+                    app.j.set("retry",time.time()+max(60,app.retry_after(exc,time.time())))
+            sys.exit(exc.code)
+        except Exception:
+            sys.exit(5)
+        finally:
+            app.j.db.close()
     elif "--manage-key" in sys.argv: manage_key()
     else: run()

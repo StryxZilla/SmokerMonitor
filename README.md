@@ -9,8 +9,10 @@ Double-click **PitLog.exe** in a writable folder. The dashboard opens in your de
 From source use Start-Live.cmd. To build a portable executable on Windows with Python 3.12 and Tk, run the following in a clean virtual environment from this folder.
 
     python -m pip install pyinstaller==6.22.3 segno==1.6.6 gmg-local==0.3.1
-    python -m PyInstaller --noconfirm --clean --onefile --windowed --name PitLog --icon PitLog.ico --distpath . --add-data "192.png;." --add-data "512.png;." --add-data "app.webmanifest;." --add-data "sw.js;." --add-data "index.html;." --add-data "app.js;." --add-data "style.css;." home.py
+    python build_windows.py
     .\PitLog.exe --self-test
+
+The packaged self-test checks TLS initialization offline. PitLog.exe --check-cloud uses the saved key for a rate-limited account and four-channel check. Run only with the collector closed. Exit code zero means both calls succeeded.
 
 ## Simulation
 
