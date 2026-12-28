@@ -295,3 +295,7 @@ form .actions button,.menu button{flex:1}
 .demoInfo h2{margin:6px 0}
 .demoInfo p{line-height:1.45;margin:6px 0 12px}
 .releaseLink{display:inline-block;color:#24573d;font-weight:650;text-underline-offset:4px;padding:5px 0}
+
+.goalGrid{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:7px;align-items:center;text-align:center}
+.goalGrid b{font-size:13px}
+.goalGrid input{width:100%;min-width:0;padding:7px 3px;text-align:center;margin:0}
