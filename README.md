@@ -2,7 +2,11 @@
 
 A single-user Python 3.11+ application with SQLite and a mobile web interface. No required pip dependencies for demo or Signals. All device operations are read-only. Keep native alarms on and verify temperatures independently. No grill control, remote notifications or safety decisions.
 
+[Download PitLog for Windows](https://github.com/StryxZilla/SmokerMonitor/releases/latest/download/PitLog.exe) · [Release notes and checksum](https://github.com/StryxZilla/SmokerMonitor/releases/latest) · [Try the interactive demo](https://stryxzilla.github.io/SmokerMonitor/)
+
 ## Windows quick start
+
+Save the unsigned executable in a folder of its own. No Python installation is needed. Enter your own ThermoWorks Cloud API key in the Windows app. The web demo uses simulated readings and stores edits in your browser.
 
 Double-click **PitLog.exe** in a writable folder. The dashboard opens in your default browser after connection. Keep the collector window open. No inbound firewall rule, phone or Home Assistant setup is needed. The journal and Windows-encrypted key stay under data/ next to the executable. Never share this directory. Update by replacing just the executable with the app closed. Run PitLog.exe --manage-key to change the saved key.
 
