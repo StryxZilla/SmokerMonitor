@@ -40,9 +40,28 @@ class Pairing:
             self.session = secrets.token_urlsafe(32)
             self.paired = False
             self.last = 0
+            self.progress = ""
             self.url = "http://"+self.host+"/join/"+self.token
 
 class Phone(Handler):
+    def report(self,text):
+        p=self.server.pair
+        peer=self.client_address[0]
+        if peer!=p.host.split(":")[0] and ipaddress.ip_address(peer) in p.net:
+            p.progress=text
+
+    def handle(self):
+        # Record the connection stage only, never a URL, token or cookie.
+        self.report("TCP connected. Waiting for the browser request.")
+        self.connection.settimeout(15)
+        try:
+            if self.connection.recv(1,socket.MSG_PEEK)==bytes([22]):
+                self.report("HTTPS attempted. Type http://"+self.server.pair.host+"/ in Safari.")
+                return
+            super().handle()
+        except (TimeoutError,ConnectionError):
+            pass
+
     def valid_peer(self):
         p = self.server.pair
         return self.headers.get("Host")==p.host and ipaddress.ip_address(self.client_address[0]) in p.net
@@ -57,10 +76,12 @@ class Phone(Handler):
     def do_GET(self):
         p = self.server.pair
         if not self.valid_peer(): return self.send({},code=403)
+        self.report("Browser reached Ember. Scan the current QR code.")
         if self.path.startswith("/join/"):
             with p.guard:
                 if not p.paired and secrets.compare_digest(self.path,"/join/"+p.token):
                     p.paired = True
+                    self.report("Pairing link opened. Waiting for Safari to return the cookie.")
                     self.send_response(303)
                     self.send_header("Set-Cookie","ember="+p.session+"; Path=/; HttpOnly; SameSite=Lax")
                     self.send_header("Location","/")
@@ -401,7 +422,7 @@ def run():
                 phone.config(text="Paired · last request "+str(int(time.time()-pair.last))+" seconds ago")
                 code.config(image="")
             else:
-                phone.config(text="Waiting for Safari at "+pair.host+" · scan with Camera")
+                phone.config(text=pair.progress or "Waiting for Safari at "+pair.host+" · scan with Camera")
         win.after(1000,tick)
     tick()
     try:

@@ -25,6 +25,10 @@ class PairingTests(unittest.TestCase):
                 con.close()
 
         self.assertEqual(get("/state")[0],403)
+        self.assertEqual(p.progress,"")  # A PC self-check is not phone traffic.
+        p.progress="previous request"
+        p.reset()
+        self.assertEqual(p.progress,"")
         self.assertEqual(get("/join/"+p.token,host="example.org")[0],403)
         code,cookie=get("/join/"+p.token)
         self.assertEqual(code,303)
