@@ -28,14 +28,18 @@ class Journal:
         limits=account.get("rateLimit") or {}
         minute=int(limits.get("perMinute") or 4)
         day=int(limits.get("perDay") or 3000)
-        self.set("budget",max(1,min(2900,int(day*.97))))
+        self.set("budget",max(1,min(2900 if day<=3000 else day,int(day*.97))))
         self.set("interval",max(16,math.ceil(60/max(1,minute))+1,
                                 int(account.get("recommendedPollSeconds") or 16)))
 
     def spacing(self):
-        count=self.q("select count(*) from requests").fetchone()[0]
+        count,first,last=self.q("select count(*),min(t),max(t) from requests").fetchone()
         cap=self.get("budget",2900)
-        return max(self.get("interval",16),math.ceil(86400/cap)+2 if count>=cap*.68 else 0)
+        # Keep enough requests to check once per reporting cycle until the window rolls.
+        baseline=max(60,math.ceil(86400/cap))
+        horizon=max(0,86400-((last or 0)-(first or 0)))
+        fast=cap-count>math.ceil(horizon/baseline)+1
+        return max(self.get("interval",16),0 if fast else baseline)
 
     def reserve(self,t):
         self.q("delete from requests where t<=?",(t-86400,))
@@ -56,8 +60,19 @@ class Journal:
             self.set("rows",rows)
             self.set("seen",t)
         fresh=[r for r in rows if r["v"] is not None]
-        for r in fresh:
-            self.q("insert or ignore into samples values(?,?,?,?,?,?)",(source,r["n"],r["t"],r["v"],cid,json.dumps(r)))
+        for r in rows:
+            v=r["v"] if r["v"] is not None else r.get("historical")
+            if v is None: continue
+            stamp=r["t"]
+            owner=cid if active and stamp>=active["start"] else None
+            if owner is None and (r["v"] is None or active):
+                prior=self.q("select id from cooks where start<=? and stop>=? and stop>=? order by stop desc limit 1",
+                             (stamp,stamp,t-1800)).fetchone()
+                if prior:
+                    owner=prior[0]
+                    if self.q("select 1 from samples where cook=? and n=? and t=?",(owner,r["n"],stamp)).fetchone(): continue
+                elif r["v"] is None and stamp<t-900: continue
+            self.q("insert or ignore into samples values(?,?,?,?,?,?)",(source,r["n"],stamp,v,owner,json.dumps(r)))
         if not active:
             since=max(t-900,self.get("pause",0))
             for r in fresh:
@@ -79,7 +94,7 @@ class Journal:
                 self.set("gap",True)
             if t-last>=1800:
                 self.finish(cid,last,t)
-        return self.spacing() if cid or fresh or self.get("plan") else 120
+        return self.spacing() if cid or fresh or self.get("plan") else max(60,self.spacing())
     def finish(self,cid,stop,now):
         data=json.loads(self.q("select info from cooks where id=?",(cid,)).fetchone()[0])
         data["reviewAt"]=now+60*self.get("minutes",30)
@@ -205,7 +220,13 @@ class Journal:
             self.set("gap",False)
             plan=self.get("plan") or {}
             self.set("plan",None)
-            return self.create(now,**{**plan,**self.goals(b),"title":b["title"] or "New cook"})
+            floor=max(now-120,self.get("pause",0)-1800,
+                      self.q("select max(stop) from cooks where stop<=?",(now,)).fetchone()[0] or 0)
+            first=self.q("select min(t) from samples where cook is null and n!=8 and t between ? and ?",(floor,now)).fetchone()[0]
+            cid=self.create(first or now,**{**plan,**self.goals(b),"title":b["title"] or "New cook"})
+            if first is not None:
+                self.q("update samples set cook=? where cook is null and t between ? and ?",(cid,first,now))
+            return cid
         cid=int(b["id"])
         _,start,stop,info=self.q("select * from cooks where id=?",(cid,)).fetchone()
         if action=="end" and not stop:
@@ -213,7 +234,23 @@ class Journal:
             self.set("pause",now+1800)
         elif action=="save":
             data=json.loads(info)
-            data.update(b["info"])
+            changes=b["info"]
+            if "targets" in changes or "smokerGoal" in changes:
+                if stop: raise ValueError()
+                goals=self.goals(changes)
+                def record(n,label,before,after):
+                    def display(x): return "off" if x is None else f"{x:g}°F"
+                    if before!=after:
+                        self.q("insert into events values(?,?,?,?)",(cid,now,n,f"{label} · {display(before)} → {display(after)}"))
+                if "smokerGoal" in goals:
+                    record(0,"Smoker goal",data.get("smokerGoal"),goals["smokerGoal"])
+                if "targets" in goals:
+                    for n in range(1,5):
+                        old=data.get("targets",{}).get(str(n),[None]*3)
+                        new=goals["targets"].get(str(n),[None]*3)
+                        for label,x,y in zip(("Target","High alert","Low alert"),old,new):
+                            record(n,label,x,y)
+            data.update(changes)
             if stop and (b.get("photo") or data.get("notes") or data.get("rating") or b.get("reviewed")):
                 data.pop("reviewAt",None)
             self.q("update cooks set info=? where id=?",(json.dumps(data),cid))

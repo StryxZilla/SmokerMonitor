@@ -56,13 +56,13 @@ def poll():
                         with j.db: j.set("backup","Backup failed")
                 with j.db: ready=mode=='demo' or j.reserve(now)
             if not ready:
-                time.sleep(2)
+                time.sleep(1)
                 continue
             rows=source.read()
             with lock,j.db:
                 delay=j.ingest(rows,time.time())
                 if mode=="live":
-                    delay=max(j.spacing(),delay-(time.time()-now))
+                    delay=max(0,delay-(time.time()-now))
                 j.set("error",None)
                 j.set("next",time.time()+delay)
             failures=0

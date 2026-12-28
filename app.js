@@ -180,8 +180,25 @@ function paginate(box){
 }
 function counts(){
  const totals={}
- for(const [n] of detail.points)totals[n]=(totals[n]||0)+1
- return Object.entries(totals).map(([n,count])=>sensor(Number(n))+' · '+count).join('\n')||'No samples yet'
+ for(const [n,t] of detail.points){
+  const x=totals[n]??={count:0,last:null,gaps:0}
+  if(x.last!=null&&t-x.last>(n<=4?120:60))x.gaps++
+  x.last=t;x.count++
+ }
+ return Object.entries(totals).map(([n,x])=>sensor(+n)+' · '+x.count+(x.gaps?' · '+x.gaps+' gap'+(x.gaps===1?'':'s'):'')).join('\n')||'No samples yet'
+}
+function editGoals(info,post){
+ const field=(name,value,label,min='')=>'<input type=number step=any inputmode=decimal aria-label="'+label+'" name="'+name+'" placeholder="—" '+min+' value="'+esc(value??'')+'">'
+ const rows=[1,2,3,4].map(n=>'<b>CH '+n+'</b>'+['Target','High','Low'].map((l,k)=>field('g'+n+k,info.targets?.[n]?.[k],'CH '+n+' '+l,k?'':'min=1 max=1000')).join('')).join('')
+ dialog('Targets & alerts · °F','<div class="goalGrid"><span></span><small>Target</small><small>High</small><small>Low</small>'+rows+'</div><label>Smoker goal'+field('pit',info.smokerGoal,'Smoker goal','min=1 max=1000')+'</label><small>Blank turns a setting off. Changes apply to this cook in PitLog only.</small>',async d=>{
+  const read=k=>d[k]===''?null:Number(d[k]),targets={}
+  for(let n=1;n<=4;n++){
+   const values=[0,1,2].map(k=>read('g'+n+k))
+   if(values[1]!=null&&values[2]!=null&&values[1]<=values[2])throw Error('CH '+n+' high must exceed low.')
+   if(values.some(x=>x!=null))targets[n]=values
+  }
+  await post({action:'save',info:{targets,smokerGoal:read('pit')}})
+ })
 }
 function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals){
  const tabs=live?['Now','Chart','Log','Notes']:['Photos','Notes','Chart','Log']
@@ -516,8 +533,10 @@ document.onclick=e=>{
   const r=state.rows.find(x=>x.n===+a.slice(7))
   return dialog('Channel '+r.n,card(r)+'<p>'+esc(r.status)+' · '+(r.t?clock(r.t):'No reading')+'</p><small>'+(measuredHeat(state.grill,state.now)?'GMG estimates use the measured cook-space temperature and recent heating rate.':'Estimates use the recent Signals heating rate.')+' Keep native alarms enabled.</small>')
  }
- if(a==='menu')return dialog('Cook options','<div class="menu">'+btn('apply','Pick cook')+btn('edit','Edit cook details')+btn('end','Finish cook','finish')+'</div>')
+ if(a==='menu')return dialog('Cook options','<div class="menu">'+btn('goals','Targets & alerts')+btn('apply','Pick cook')+btn('coverage','Saved readings')+btn('edit','Edit cook details')+btn('end','Finish cook','finish')+'</div>')
  if(b.closest('.menu'))modal.close()
+ if(a==='goals')return editGoals(i,post)
+ if(a==='coverage')return dialog('Saved readings','<p class=text>'+esc(counts())+'</p><small>Gaps between saved readings longer than 2 minutes for Signals or 1 minute for GMG. After finishing, use Merge CSV to add missing Signals readings.</small>')
  if(['signals','grill','both'].includes(a)){
   chartSource=a
   try{localStorage.setItem('ember.chartSource',a)}catch{}

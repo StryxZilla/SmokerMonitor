@@ -31,6 +31,8 @@ def normalize(c, now):
         row.update(low=convert(c.get("alarmLow")),high=convert(c.get("alarmHigh")))
         if row["t"] is None or not -10<=now-row["t"]<=90:
             row["status"]="Stale"
+            if row["t"] is not None and 0<row["t"]<now-90:
+                row["historical"]=convert(c.get("value"))
         elif convert(c.get("value")) is None:
             row["status"]="Invalid"
         else:

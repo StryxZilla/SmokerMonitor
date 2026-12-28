@@ -147,3 +147,43 @@ class Tests(unittest.TestCase):
         j.change(dict(action="save",id=cid,info={},photo=img))
         self.assertEqual(j.state(self.t)["cooks"][0]["images"],["/photo/1"])
         self.assertEqual(j.detail(cid)["photos"],[img])
+
+    def test_manual_pre_roll_and_delayed_readings(self):
+        j=self.j
+        j.ingest([self.row(lastTelemetrySaved=self.t-60)],self.t)
+        with patch("journal.time.time",return_value=self.t):
+            cid=j.change(dict(action="start",title="Dinner"))
+        self.assertEqual(j.active()["start"],self.t-60)
+        late=normalize(dict(number=1,value=90,units="F",status="NORMAL",
+                            lastTelemetrySaved=self.t+30),self.t+180)
+        self.assertIsNone(late["v"])
+        j.ingest([late],self.t+180)
+        j.ingest([late],self.t+181)
+        self.assertEqual(j.detail(cid)["points"],[[1,self.t-60,85],[1,self.t+30,90]])
+        self.assertIsNone(j.state(self.t+181)["rows"][0]["v"])
+        j.finish(cid,self.t+200,self.t+200)
+        j.ingest([normalize(dict(number=2,lastTelemetrySaved=self.t+110,units="F",status="NORMAL",value=92),self.t+300)],self.t+300)
+        self.assertEqual(len(j.detail(cid)["points"]),3)
+
+    def test_goals_preserve_history(self):
+        j=self.j
+        cid=j.create(self.t,"Cook",targets={"1":[140,150,None]},smokerGoal=225)
+        change=dict(action="save",id=cid,info=dict(targets={"1":[145,150,None]},smokerGoal=235))
+        j.change(change)
+        j.change(change)
+        events=j.detail(cid)["events"]
+        self.assertEqual(len(events),2)
+        self.assertEqual({e["n"] for e in events},{1,0})
+        self.assertEqual(j.state(self.t)["cooks"][0]["info"]["targets"]["1"],[145,150,None])
+        j.finish(cid,self.t+10,self.t+10)
+        with self.assertRaises(ValueError): j.change(change)
+
+    def test_full_day_budget(self):
+        j=self.j
+        t=100
+        while t<=86500:
+            self.assertTrue(j.reserve(t))
+            delay=j.spacing()
+            self.assertTrue(16<=delay<=60)
+            t+=delay
+        self.assertLessEqual(j.q("select count(*) from requests").fetchone()[0],2900)
