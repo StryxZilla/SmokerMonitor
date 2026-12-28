@@ -1,8 +1,18 @@
-# Ember • personal smoker journal
+# PitLog • personal smoker journal
 
 A single-user Python 3.11+ application with SQLite and a mobile web interface. No required pip dependencies for demo or Signals. All device operations are read-only. Keep native alarms on and verify temperatures independently. No grill control, remote notifications or safety decisions.
 
-## First run
+## Windows quick start
+
+Double-click **PitLog.exe** in a writable folder. The dashboard opens in your default browser after connection. Keep the collector window open. No inbound firewall rule, phone or Home Assistant setup is needed. The journal and Windows-encrypted key stay under data/ next to the executable. Never share this directory. Update by replacing just the executable with the app closed. Run PitLog.exe --manage-key to change the saved key.
+
+From source use Start-Live.cmd. To build a portable executable on Windows with Python 3.12 and Tk, run the following in a clean virtual environment from this folder.
+
+    python -m pip install pyinstaller==6.22.3 segno==1.6.6 gmg-local==0.3.1
+    python -m PyInstaller --noconfirm --clean --onefile --windowed --name PitLog --icon PitLog.ico --distpath . --add-data "192.png;." --add-data "512.png;." --add-data "app.webmanifest;." --add-data "sw.js;." --add-data "index.html;." --add-data "app.js;." --add-data "style.css;." home.py
+    .\PitLog.exe --self-test
+
+## Simulation
 
 From this folder run `python app.py` or double-click Start.cmd on Windows. Open http://127.0.0.1:8787/ and keep the terminal open. Stop with Ctrl+C. Demo mode creates synthetic brisket sessions in data/demo.db. To reset the simulation, stop the app and move the demo.db file and any matching -wal and -shm files together to a separate private folder. The live database is independent.
 
@@ -13,11 +23,11 @@ From this folder run `python app.py` or double-click Start.cmd on Windows. Open 
 
 ## Connecting one Signals
 
-Stop demo first. Run `python app.py --check` to query /api/v1/me. Enter the key only in the hidden terminal prompt. The check prints recognized numeric quota fields only. Confirm the plan supports at least four requests per minute and 3,000 per day before proceeding. Check the Cloud account if the limits are absent. Quota tuning is manual. Wait at least 21 seconds, then run `python app.py --live`. For a service inject THERMOWORKS_KEY from a protected secret store. Never put the value in a command, browser, source file, screenshot or issue.
+Stop demo first. Run `python app.py --check` to query /api/v1/me. Enter the key only in the hidden terminal prompt. The check prints recognized numeric quota fields only. Confirm the plan supports at least four requests per minute and 3,000 per day before proceeding. Check the Cloud account if the limits are absent. The account check stores the advertised polling limits. Wait at least 21 seconds, then run `python app.py --live`. For a service inject THERMOWORKS_KEY from a protected secret store. Never put the value in a command, browser, source file, screenshot or issue.
 
 Compare labels, units, alarm states and timestamps against the native display before relying on this build. The adapter follows the supplied API field descriptions and still needs physical validation. It expects exactly one device identified by Signals in model or type and stable channel numbers 1–4. A replacement device needs a separate database. Unknown statuses fail closed. Only explicit normal readings with known units and lastTelemetrySaved within 90 seconds (10 seconds future tolerance) count. Raw timestamps and alarm metadata stay in SQLite. Never uses fan setpoint as pit telemetry.
 
-GET /api/v1/devices polls every 300 seconds disconnected, 60 seconds connected idle and about 21 seconds recording. After 1,900 calls it slows to at least 40 seconds. Rolling 24-hour ceiling of 2,900 reservations, including the account check, persists in live.db. No coordination with other clients. HTTP failures back off with Retry-After support. Poll snapshots can miss intermediate transmissions. Collection continues with the browser closed while Python runs.
+GET /api/v1/devices polls every two minutes when disconnected and idle. Planning, starting or connecting a probe requests faster polling, normally every 16 seconds or slower if the account requires it. The collector slows after 68% of the rolling daily budget and caps requests at the smaller of 2,900 and 97% of the reported daily limit. Other clients can use the same quota. Every distinct fresh channel timestamp received is saved even if the temperature stays flat. The API only returns current readings, so missed transmissions cannot be reconstructed. Keep the PC awake. Cook notes show counts by channel. Use Merge CSV on a finished cook with an overlapping normalized file for that cook only. It preserves existing samples, notes and photos and expands the cook to include the file.
 
 A cook starts after three distinct readings spanning at least a minute within 15 minutes with a 3°F rise or three readings at or above 140°F. Warm-up samples are linked retroactively. After 30 minutes without valid readings the session closes at the last sample. A connected pit may keep a session open. Use Finish manually if needed. Manual finish suppresses automatic starts for 30 minutes. Outages can split a cook. Merge/split editing is pending.
 
@@ -47,20 +57,20 @@ Pick cook attaches a recipe to the current session. Journal → Plan next queues
 
 Install the [local Wi-Fi client](https://github.com/y3klab/gmg-local) with `python -m pip install --target data/vendor gmg-local==0.3.1`. The adapter calls only discovery and status. Run `python app.py --gmg-only` without a Signals key or `python app.py --live` for both. Both use live.db. Stop any previous instance before switching modes. Demo generates separate synthetic grill readings.
 
-The computer and powered grill need local Wi-Fi reachability. Discovery requires exactly one compatible grill. Set GMG_IP to its local address in the service environment for directed discovery. Automatic retries run every minute while unavailable, and status is requested every 20 seconds while cooking. Server-mode and controller compatibility need physical verification. No grill settings are sent.
+The computer and powered grill need local Wi-Fi reachability. Discovery requires exactly one compatible grill. Set GMG_IP to its local address in the service environment for directed discovery. Automatic retries run every minute while unavailable, and status is requested every 10 seconds while cooking. Server-mode and controller compatibility need physical verification. No grill settings are sent.
 
 Switch graphs on Live or in a journal entry. Compare shows session duration and arithmetic mean of the selected samples. JSON channel IDs 5–8 indicate pit, probe 1, probe 2 and setpoint respectively. The setpoint cannot trigger detection. GMG readings use receipt time. Missing data is excluded. Ambient values outside 1–525°F are suppressed as suspect because unplugged readings vary by controller. Confirm both sockets against the grill before trusting labels. Settings → Probe labels applies globally, including past cooks. Keep the sockets consistent and use event notes to document changes.
 
 
 GMG availability is checked independently. Off, unreachable or stale readings dim the panel. Recorded traces remain available for inspection. On the public demo only, use Settings → GMG → Simulate GMG offline to try this. Run `node test_forecast.cjs` for the estimation checks.
 
-## Windows home Wi-Fi test
+## Windows source launcher and optional phone test
 
 Use **Start-Live.cmd** on the host PC. Close any running demo on port 8787 first. The launcher needs Python 3.11+ with Tk and installs segno 1.6.6 and gmg-local 0.3.1 into the ignored data/vendor folder on first use. The desktop window is the only place to enter the ThermoWorks key. Remember on this PC is enabled by default in the Windows launcher. Windows DPAPI encrypts the key for your current Windows account in data/thermoworks.dpapi. Start-Live.cmd reconnects with the saved key or opens an already running dashboard. Use Manage-Key.cmd to replace or forget it. Forgetting leaves the running collector connected until closed. Do not copy this file to the Dell. Configure the key separately there. Uncheck Remember on this PC before connecting for a session-only test. Avoid saving it in files or browser storage.
 
 1. Power up Signals, connect a probe and check that it is transmitting. Confirm that your account allows the polling budget above. Select Connect Signals and wait for the account check plus the 22-second delay before the device request.
 2. Open the PC dashboard. Confirm the channel numbers, current temperatures, freshness and unplugged states against Signals. The GMG need not be running. Use an unplugged probe test before relying on the journal.
-3. Optional phone access starts when you select Show iPhone pairing code. Use only on a trusted home Wi-Fi network. This test uses **unencrypted HTTP** and a per-run one-time link to pair one browser. A paired browser can read and edit the entire live journal. Keep the code private. No port forwarding, remote access, Tailscale or public hosting is required. The listener binds the chosen private IPv4 address on TCP 8788 and permits only the same /24 segment. Pair in Safari and leave the host awake. Generating a new code invalidates the previous browser. Closing the app stops both listeners. For permanent deployment use authenticated HTTPS.
+3. For the optional phone test only, launch with the --phone flag. Phone access starts when you select Show iPhone pairing code. Use only on a trusted home Wi-Fi network. This test uses **unencrypted HTTP** and a per-run one-time link to pair one browser. A paired browser can read and edit the entire live journal. Keep the code private. No port forwarding, remote access, Tailscale or public hosting is required. The listener binds the chosen private IPv4 address on TCP 8788 and permits only the same /24 segment. Pair in Safari and leave the host awake. Generating a new code invalidates the previous browser. Closing the app stops both listeners. For permanent deployment use authenticated HTTPS.
 4. If Safari cannot reach the PC, check that both devices are on the same non-guest network, have matching first three IPv4 components, and the PC address shown is its Wi-Fi adapter. A Windows firewall prompt may require allowing Python on the private home network. Never disable the firewall. An administrator can restrict inbound access to the specific Python executable, TCP 8788, the private Wi-Fi interface and the iPhone's private IP. An unpaired visit to the displayed address with http:// should return a pairing message. A timeout before that message points to routing or firewall restrictions.
 5. To move to another host, stop the desktop collector, back up live.db and its matching sidecars together, and verify an offline restore. Keep only one collector running against the account.
 

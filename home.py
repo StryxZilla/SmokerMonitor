@@ -76,7 +76,7 @@ class Phone(Handler):
     def do_GET(self):
         p = self.server.pair
         if not self.valid_peer(): return self.send({},code=403)
-        self.report("Browser reached Ember. Scan the current QR code.")
+        self.report("Browser reached PitLog. Scan the current QR code.")
         if self.path.startswith("/join/"):
             with p.guard:
                 if not p.paired and secrets.compare_digest(self.path,"/join/"+p.token):
@@ -90,10 +90,10 @@ class Phone(Handler):
                     self.end_headers()
                     return
         if not self.allowed():
-            return self.send(b"Ember is reachable. Scan a new pairing code on the PC.", "text/plain",403)
+            return self.send(b"PitLog is reachable. Scan a new pairing code on the PC.", "text/plain",403)
         if self.path in ("/","/state"): p.last = time.time()
         if not p.ready:
-            return self.send(b'<meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="4"><h2>Ember is paired</h2>Finish setup on the Windows PC. This page will refresh.',"text/html")
+            return self.send(b'<meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="4"><h2>PitLog is paired</h2>Finish setup on the Windows PC. This page will refresh.',"text/html")
         return super().do_GET()
     def do_POST(self):
         if not self.server.pair.ready: return self.send({},code=403)
@@ -108,8 +108,11 @@ def start_live(key,events):
                 return
         account=source.fetch("me")
         if not isinstance(account,dict): raise ValueError()
-        events.put(("status","Account accepted. Waiting 22 seconds for the device check…"))
-        time.sleep(22)
+        with lock, app.j.db:
+            app.j.configure_polling(account)
+            delay=max(22,app.j.spacing())
+        events.put(("status",f"Account accepted. Waiting {delay} seconds for the device check…"))
+        time.sleep(delay)
         with lock, app.j.db:
             if not app.j.reserve(time.time()): raise RuntimeError()
         rows=source.read()
@@ -192,7 +195,7 @@ def paste_key(entry, status, read_clipboard):
     try:
         value = read_clipboard().strip()
     except Exception:
-        status.config(text="No clipboard text. Copy the key again. If this persists, close Ember and run Start-Live.cmd from File Explorer.")
+        status.config(text="No clipboard text. Copy the key again. If this persists, close PitLog and run Start-Live.cmd from File Explorer.")
         return "break"
     if not value or not all(33 <= ord(c) <= 126 for c in value):
         status.config(text="Copy just the API key without spaces or extra lines.")
@@ -235,7 +238,7 @@ def running_live():
 def manage_key():
     import tkinter as tk
     win=tk.Tk()
-    win.title("Ember | Remember on this PC")
+    win.title("PitLog | Remember on this PC")
     win.configure(padx=20,pady=18)
     win.attributes("-topmost",True)
     win.after(1500,lambda:win.attributes("-topmost",False))
@@ -281,28 +284,29 @@ def run():
     from tkinter import messagebox
     if running_live():
         if not open_dashboard():
-            messagebox.showinfo("Ember","Already connected. Open "+DASHBOARD_URL)
+            messagebox.showinfo("PitLog","Already connected. Open "+DASHBOARD_URL)
         return
-    import segno
     win=tk.Tk()
-    win.title("Ember  |  Home Wi-Fi")
+    win.title("PitLog  |  Windows")
+    win.iconphoto(True,tk.PhotoImage(file=str(root/"192.png")))
     bg="#f6f5ef"
     win.configure(bg=bg,padx=22,pady=16)
     win.resizable(False,False)
     win.attributes("-topmost",True)
     win.after(1500,lambda:win.attributes("-topmost",False))
     app.mode="live"
-    app.folder=root/"data"
+    app.folder=vault.KEY_FILE.parent
     app.folder.mkdir(exist_ok=True)
     try:
         local=ThreadingHTTPServer(("127.0.0.1",8787),Handler)
     except OSError:
-        messagebox.showerror("Ember","Port 8787 is busy. Close any existing Ember server before launching Live.")
+        messagebox.showerror("PitLog","Port 8787 is busy. Close any existing PitLog server before launching Live.")
         win.destroy()
         return
     app.j=Journal(app.folder/"live.db")
     events=queue.Queue()
-    hosts=addresses()
+    phone_mode="--phone" in sys.argv
+    hosts=addresses() if phone_mode else []
     def label(text,size=11):
         w=tk.Label(win,text=text,bg=bg,fg="#192920",font=("Segoe UI",size),wraplength=490,justify="left")
         w.pack(anchor="w",pady=3)
@@ -311,10 +315,11 @@ def run():
         w=tk.Button(win,text=text,command=callback,bg="#214532",fg="white",padx=12,pady=5,font=("Segoe UI",11))
         w.pack(fill="x",pady=5)
         return w
-    label("Ember   /   Live test",19)
-    label("1   Connect to ThermoWorks. Saved keys are encrypted for this Windows account.")
+    label("PitLog   /   Cook journal",19)
+    intro=label("Connect to ThermoWorks. Saved keys are encrypted for this Windows account.")
     remember=tk.BooleanVar(value=True)
-    tk.Checkbutton(win,text="Remember on this PC",variable=remember,bg=bg).pack(anchor="w")
+    check=tk.Checkbutton(win,text="Remember on this PC",variable=remember,bg=bg)
+    check.pack(anchor="w")
     saved_status=label("")
     def remove_key():
         try: vault.forget()
@@ -352,7 +357,7 @@ def run():
         threading.Thread(target=worker,daemon=True).start()
     connect_button=button("Connect Signals",connect)
     key.bind("<Return>",lambda e:connect() if key["state"]=="normal" else None)
-    status=label("Waiting for a key. You can test phone pairing first.")
+    status=label("Enter your ThermoWorks Cloud API key.")
     def launch_dashboard():
         if not open_dashboard():
             dashboard.config(text="Copy dashboard address")
@@ -363,9 +368,10 @@ def run():
             dashboard.config(command=copy_address)
     dashboard=button("Open PC dashboard",launch_dashboard)
     dashboard.config(state="disabled")
-    label("2   Pair one iPhone on trusted home Wi-Fi. HTTP traffic is unencrypted. Never enter a key on the phone.")
+    if phone_mode: label("Pair one iPhone on trusted home Wi-Fi. HTTP traffic is unencrypted. Never enter a key on the phone.")
     pair=None
     if hosts:
+        import segno
         addr=tk.StringVar(value=hosts[0])
         if len(hosts)>1: tk.OptionMenu(win,addr,*hosts).pack()
         def pair_phone():
@@ -386,9 +392,10 @@ def run():
             pair_button.config(text="New QR code (disconnect previous phone)")
         pair_button=button("Show iPhone pairing code",pair_phone)
     code=tk.Label(win,bg=bg)
-    code.pack()
+    if phone_mode: code.pack()
     phone=label("Phone access is off." if hosts else "No home IPv4 address detected. Check Wi-Fi and restart.")
-    label("Keep this PC awake. Closing this window stops collection and invalidates pairing.",10)
+    if not phone_mode: phone.pack_forget()
+    label("Keep this PC awake and this window open to record cooks.",10)
     app.source=None
     def tick():
         while not events.empty():
@@ -412,7 +419,7 @@ def run():
                 threading.Thread(target=local.serve_forever,daemon=True).start()
                 if pair: pair.ready=True
                 dashboard.config(state="normal")
-                connect_button.config(text="Connected")
+                for widget in (intro,check,remove_button,key_row,connect_button): widget.pack_forget()
                 win.after(100,launch_dashboard)
         if dashboard["state"]=="normal":
             with lock: s=app.j.state(time.time())
@@ -437,5 +444,15 @@ def run():
     win.mainloop()
 
 if __name__=="__main__":
-    if "--manage-key" in sys.argv: manage_key()
+    if "--self-test" in sys.argv:
+        import tkinter as tk
+        import gmg_local
+        win=tk.Tk()
+        win.withdraw()
+        tk.PhotoImage(file=str(root/"192.png"))
+        for f in ("512.png","app.webmanifest","sw.js","index.html","app.js","style.css"):
+            if not (root/f).is_file(): raise FileNotFoundError(f)
+        Journal(":memory:").db.close()
+        win.destroy()
+    elif "--manage-key" in sys.argv: manage_key()
     else: run()

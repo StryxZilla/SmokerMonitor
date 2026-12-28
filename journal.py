@@ -24,10 +24,23 @@ class Journal:
         return json.loads(r[0]) if r else fallback
     def set(self,k,v):
         self.q("insert or replace into settings values(?,?)",(k,json.dumps(v)))
+    def configure_polling(self,account):
+        limits=account.get("rateLimit") or {}
+        minute=int(limits.get("perMinute") or 4)
+        day=int(limits.get("perDay") or 3000)
+        self.set("budget",max(1,min(2900,int(day*.97))))
+        self.set("interval",max(16,math.ceil(60/max(1,minute))+1,
+                                int(account.get("recommendedPollSeconds") or 16)))
+
+    def spacing(self):
+        count=self.q("select count(*) from requests").fetchone()[0]
+        cap=self.get("budget",2900)
+        return max(self.get("interval",16),math.ceil(86400/cap)+2 if count>=cap*.68 else 0)
+
     def reserve(self,t):
         self.q("delete from requests where t<=?",(t-86400,))
         count,last=self.q("select count(*),max(t) from requests").fetchone()
-        if count>=2900 or (last and t-last<21) or t<self.get("retry",0): return False
+        if count>=self.get("budget",2900) or (last and t-last<self.spacing()) or t<self.get("retry",0): return False
         self.q("insert into requests values(?)",(t,))
         return True
     def active(self):
@@ -66,7 +79,7 @@ class Journal:
                 self.set("gap",True)
             if t-last>=1800:
                 self.finish(cid,last,t)
-        return 21 if cid else 60 if fresh else 300
+        return self.spacing() if cid or fresh or self.get("plan") else 120
     def finish(self,cid,stop,now):
         data=json.loads(self.q("select info from cooks where id=?",(cid,)).fetchone()[0])
         data["reviewAt"]=now+60*self.get("minutes",30)
@@ -94,7 +107,7 @@ class Journal:
                     self.q("insert or ignore into samples values('gmg',?,?,?,?,?)",(r["n"],r["t"],r["v"],cid,json.dumps(r)))
         self.set("mockGrillSeeded",True)
 
-    def archive(self,title,content):
+    def archive(self,title,content,existing=None):
         rows=csv.reader(io.StringIO(content.lstrip("\ufeff")))
         header=next(rows)
         if not 2<=len(header)<=5: raise ValueError()
@@ -110,6 +123,18 @@ class Journal:
                 samples[n,t]=v
         times=[t for n,t in samples]
         source=hashlib.sha256(str(sorted(samples.items())).encode()).hexdigest()
+        if existing is not None:
+            row=self.q("select * from cooks where id=? and stop is not null",(existing,)).fetchone()
+            if not row or max(times)<row["start"] or min(times)>row["stop"]: raise ValueError()
+            before=self.db.total_changes
+            known={(n,t) for n,t in self.q("select n,t from samples where cook=?",(existing,))}
+            self.db.executemany("insert or ignore into samples values(?,?,?,?,?,?)",
+                [(source,n,t,v,existing,"{}") for (n,t),v in samples.items() if (n,t) not in known])
+            added=self.db.total_changes-before
+            if added:
+                self.q("update cooks set start=min(start,?),stop=max(stop,?) where id=?",
+                       (min(times),max(times),existing))
+            return {"added":added,"total":len(known)+added}
         if self.q("select 1 from samples where source=?",(source,)).fetchone(): raise ValueError()
         cid=self.create(min(times),title,max(times),channels=header[1:])
         self.db.executemany("insert into samples values(?,?,?,?,?,?)",[(source,n,t,v,cid,"{}") for (n,t),v in samples.items()])
@@ -151,6 +176,7 @@ class Journal:
     def change(self,b):
         action=b["action"]
         now=time.time()
+        if action=="merge": return self.archive("",b["csv"],int(b["id"]))
         if action=="import": return self.archive(b["title"],b["csv"])
         if action=="positions":
             self.set("positions",[str(b[k]).strip()[:30] for k in ("one","two")])

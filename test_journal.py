@@ -26,12 +26,31 @@ class Tests(unittest.TestCase):
     def test_budget(self):
         j=self.j
         self.assertTrue(j.reserve(100))
-        self.assertFalse(j.reserve(120))
-        self.assertTrue(j.reserve(121))
+        self.assertFalse(j.reserve(115))
+        self.assertTrue(j.reserve(116))
         j.db.executemany("insert into requests values(?)",[(130,)]*2898)
         self.assertFalse(j.reserve(700))
         self.assertTrue(j.reserve(87000))
         self.assertEqual(retry_after(HTTPError("",429,"",{"Retry-After":"180"},None),0),180)
+    def test_capture_and_merge(self):
+        from datetime import datetime, timezone
+        j=self.j
+        cid=j.create(self.t,"Test",lessons="Keep")
+        for k in range(200):
+            t=self.t+k*16
+            rows=[normalize(dict(number=n,units="F",status="NORMAL",value=85,lastTelemetrySaved=t),t) for n in range(1,5)]
+            for _ in range(2): j.ingest(rows,t)
+        j.finish(cid,t,t)
+        stamp=lambda x:datetime.fromtimestamp(x,timezone.utc).isoformat()
+        csv=f"Time,A,B\n{stamp(self.t)},92,90\n{stamp(self.t+8)},89,87"
+        self.assertEqual(j.archive("",csv,cid),dict(added=2,total=802))
+        self.assertEqual(j.archive("",csv,cid)["added"],0)
+        self.assertEqual(j.q("select v from samples where n=1 and t=?",(self.t,)).fetchone()[0],85)
+        self.assertIn("Keep",j.q("select info from cooks").fetchone()[0])
+    def test_account_spacing(self):
+        self.j.configure_polling(dict(rateLimit=dict(perMinute=2,perDay=1000),recommendedPollSeconds=25))
+        self.assertEqual(self.j.spacing(),31)
+        self.assertEqual(self.j.get("budget"),970)
     def test_auto(self):
         j=self.j
         for i in [0,0,1,2]:

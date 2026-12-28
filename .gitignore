@@ -9,3 +9,7 @@ __pycache__/
 *.secret
 .venv/
 *.dpapi
+
+PitLog.exe
+build/
+*.spec

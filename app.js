@@ -178,6 +178,11 @@ function paginate(box){
  box.replaceChildren(...pages[page])
  box.insertAdjacentHTML('beforeend','<div class="pagenav">'+(page?btn('prev','‹ Prev'):'<span></span>')+'<small>'+(page+1)+' / '+pages.length+'</small>'+(page+1<pages.length?btn('next','Next ›'):'<span></span>')+'</div>')
 }
+function counts(){
+ const totals={}
+ for(const [n] of detail.points)totals[n]=(totals[n]||0)+1
+ return Object.entries(totals).map(([n,count])=>sensor(Number(n))+' · '+count).join('\n')||'No samples yet'
+}
 function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals){
  const tabs=live?['Now','Chart','Log','Notes']:['Photos','Notes','Chart','Log']
  if(!tabs.includes(pane)||!c)pane=!live&&!c?.images?.length?'Notes':tabs[0]
@@ -223,10 +228,11 @@ function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals){
   if(pane==='Log'){
    for(const e of detail.events)note(clock(e.t)+(e.n?' · CH '+e.n:''),e.note)
   }else{
-   if(!live)entries.push(btn('export','Export JSON','link'))
+   if(!live)entries.push('<div class=actions>'+btn('merge','Merge CSV')+btn('export','Export JSON','link')+'</div>')
    const old=state.cooks.find(x=>x.id===i.mirror)
    if(old){note('Mirroring',old.info.title);note('Previous lessons',old.info.lessons)}
    note('Cook',i.title)
+   note('Samples saved',counts())
    if(i.smokerGoal)note('Smoker goal',i.smokerGoal+'°F')
    fields.forEach(([k,l])=>note(l,i[k]))
    Object.entries(i.targets||{}).forEach(([n,a])=>note('CH '+n,'Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°'))
@@ -336,7 +342,7 @@ function renderCook(live){
     '<div class="hero"><h1>'+esc(i?.title||state.plan?.title||'Ready to cook')+'</h1><div class="actions">'+controls+'</div></div>'+
     '<div class="monitor">'+grillStrip(state.grill)+(rows.length?'<div class="signals"><div class="cap">Signals · °F</div>'+rows.map(card).join('')+'</div>':'')+'</div>'
  }else{
-  view.innerHTML=btn('back','← Journal','link')+heading(i.title,date(c.start)+' · '+clock(c.start)+' · '+duration(c.stop-c.start)+(i.partial?' · Partial record':''),btn('edit','Edit & rate','primary')+btn('export','Export JSON'))
+  view.innerHTML=btn('back','← Journal','link')+heading(i.title,date(c.start)+' · '+clock(c.start)+' · '+duration(c.stop-c.start)+(i.partial?' · Partial record':''),btn('edit','Edit & rate','primary')+btn('merge','Merge CSV')+btn('export','Export JSON'))
  }
  if(!live){
   album=imagesFor(c)
@@ -349,7 +355,7 @@ function renderCook(live){
  if(old)view.innerHTML+=panel('Mirroring '+old.info.title,'<p class=text>'+esc([i.meat,i.equipment,i.recipe,old.info.lessons].filter(Boolean).join('\n'))+'</p>')
  }
  view.innerHTML+=chart(lines)+panel('Timeline',detail.events.map(e=>'<div class=line><small>'+clock(e.t)+(e.n?' · CH '+e.n:'')+'</small>　'+esc(e.note)+'</div>').join('')||'<p>Events will appear here.</p>')+
- panel('Cook notes',(i.smokerGoal?'<p>Smoker goal · '+i.smokerGoal+'°F</p>':'')+fields.map(([k,l])=>i[k]?'<div class=line><small>'+l+'</small><p class=text>'+esc(i[k])+'</p></div>':'').join('')+Object.entries(i.targets||{}).map(([n,a])=>'<p>CH '+n+' · Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°</p>').join(''))
+ panel('Cook notes','<div class=line><small>Samples saved</small><p class=text>'+esc(counts())+'</p></div>'+(i.smokerGoal?'<p>Smoker goal · '+i.smokerGoal+'°F</p>':'')+fields.map(([k,l])=>i[k]?'<div class=line><small>'+l+'</small><p class=text>'+esc(i[k])+'</p></div>':'').join('')+Object.entries(i.targets||{}).map(([n,a])=>'<p>CH '+n+' · Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°</p>').join(''))
  graph(lines,detail.events.map(e=>({...e,t:e.t-c.start})))
 }
 const cuts={
@@ -584,6 +590,13 @@ document.onclick=e=>{
  let n=+a.slice(5),r=state.rows.find(r=>r.n===n),targets={...i?.targets}
  dialog('Channel '+n,'<p>'+esc(r.status)+' · '+(r.t?date(r.t)+' '+clock(r.t):'No telemetry')+'</p><small>Native limits · '+(r.low??'—')+' / '+(r.high??'—')+' °F</small>'+(id?['Target °F','Alert at or above °F','Alert at or below °F'].map((l,j)=>input('x'+j,l,targets[n]?.[j],'number')).join('')+'<small>Visual alerts while open. Blank disables a threshold. ETA uses recent heating and measured GMG heat when available. The ±25% window is approximate.</small>':'<p>Start a cook to set alerts.</p>'),id?async d=>{targets[n]=Object.values(d).map(x=>x===''?null:+x);await post({action:'save',info:{targets}})}:null)
  }
+ if(a==='merge')dialog('Fill gaps from CSV','<p>'+esc(i.title)+'</p><small>Choose only this cook. Include a header, ISO timestamps with UTC offset and 1–4 °F columns in channel order. Existing readings win. The cook expands to include the file.</small><input name=file required type=file accept=".csv">',async d=>{
+  let result
+  try{result=await post({csv:await d.file.text()})}
+  catch{throw Error('Check timestamp offsets, channel columns and overlap with this finished cook.')}
+  window.alert(result.added+' new samples added · '+result.total+' saved')
+  return 'Detail'
+ })
  if(a==='import')dialog('Import archive','<p>CSV with a header, ISO timestamp including offset, then 1–4 channel columns in °F. Leave missing values blank.</p>'+input('title','Cook name')+'<input name=file required type=file accept=".csv">',async d=>{chosen=await post({title:d.title,csv:await d.file.text()});return 'Detail'})
  if(a==='export'){
  let link=document.createElement('a');link.href=URL.createObjectURL(new Blob([JSON.stringify({...cook,...detail})],{type:'application/json'}));link.download='cook-'+id+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),5000)

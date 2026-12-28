@@ -9,6 +9,7 @@ from grill import LocalGrill, MockGrill
 
 root=Path(__file__).resolve().parent
 lock=threading.RLock()
+wake=threading.Event()
 
 def backup():
     path=folder/(mode+"-"+time.strftime("%Y-%m-%d")+".sqlite")
@@ -35,8 +36,10 @@ def poll_grill(grill):
         except Exception:
             rows,status=[],"Unreachable · retrying"
         with lock,j.db:
+            was_idle=j.active() is None
             j.ingest(rows,time.time(),"gmg",status)
-        time.sleep(20 if rows else 60)
+            if was_idle and j.active(): wake.set()
+        time.sleep(10 if rows else 60)
 
 def poll():
     failures=0
@@ -58,8 +61,8 @@ def poll():
             rows=source.read()
             with lock,j.db:
                 delay=j.ingest(rows,time.time())
-                if mode=="live" and j.q("select count(*) from requests").fetchone()[0]>=1900:
-                    delay=max(delay,40)
+                if mode=="live":
+                    delay=max(j.spacing(),delay-(time.time()-now))
                 j.set("error",None)
                 j.set("next",time.time()+delay)
             failures=0
@@ -75,7 +78,8 @@ def poll():
                 j.set("retry",time.time()+delay)
                 j.set("next",time.time()+delay)
                 j.ingest([],time.time())
-        time.sleep(delay)
+        wake.wait(delay)
+        wake.clear()
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
@@ -117,6 +121,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<size<=12000000: raise ValueError()
             b=json.loads(self.rfile.read(size))
             with lock,j.db: cid=j.change(b)
+            if b.get("action") in ("plan","start"): wake.set()
         except Exception: return self.send({},code=400)
         self.send(cid)
 
@@ -153,6 +158,7 @@ if __name__=="__main__":
                         if isinstance(v,dict): limits(v)
                         elif type(v) in (int,float) and any(x in k.lower() for x in ("limit","minute","daily","interval","request")):
                             print(k,v)
+            with j.db: j.configure_polling(account)
             print("Account reachable. Recognized numeric limits follow if present.")
             limits(account)
             sys.exit()

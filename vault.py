@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-KEY_FILE = Path(__file__).resolve().parent / "data" / "thermoworks.dpapi"
+KEY_FILE = Path(sys.executable if getattr(sys,"frozen",False) else __file__).resolve().parent / "data" / "thermoworks.dpapi"
 
 class Blob(ct.Structure):
     _fields_ = [("length",w.DWORD),("data",ct.c_void_p)]
