@@ -290,3 +290,8 @@ form .actions button,.menu button{flex:1}
  [data-screen=Journal] .actions{gap:5px}
  [data-screen=Journal] .actions button{padding:8px 10px}
 }
+
+.demoInfo{margin-top:16px;padding:20px}
+.demoInfo h2{margin:6px 0}
+.demoInfo p{line-height:1.45;margin:6px 0 12px}
+.releaseLink{display:inline-block;color:#24573d;font-weight:650;text-underline-offset:4px;padding:5px 0}
