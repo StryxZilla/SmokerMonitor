@@ -75,3 +75,13 @@ Use **Start-Live.cmd** on the host PC. Close any running demo on port 8787 first
 5. To move to another host, stop the desktop collector, back up live.db and its matching sidecars together, and verify an offline restore. Keep only one collector running against the account.
 
 Journal → Gallery browses photos by cook. Tap a photo for a larger view or its title to see notes. The standalone GitHub Pages simulation stores changes in that browser only. It never synchronizes to the private journal. Pick cook or Plan next offers independent probe targets and a planning-only smoker goal. Selected benchmarks supply defaults. Probe and smoker targets never write to the hardware, and custom alert limits stay separate.
+
+## Optional free iPhone alerts
+
+Install [ntfy for iOS](https://apps.apple.com/us/app/ntfy/id1625396347) and allow notifications. After Signals connects, open **iPhone alerts** in the Windows collector. Subscribe in ntfy with the + button using the displayed topic on ntfy.sh. The QR contains plain topic text. Use iOS Scan Text or copy the topic exactly. Tap **Send test alert** on Windows, verify delivery on your phone, then check **Enable iPhone alerts** and save. Uncheck and save to stop. Leave the collector running with internet access. Safari can stay closed.
+
+The free public ntfy.sh service and push infrastructure process generic alerts. Anyone who knows the topic can read or spoof them. Keep the topic private. Windows encrypts the random topic locally in data/notifications.dpapi. No ThermoWorks key, measurements, recipe, cook title or photos are included. To change topics, disable alerts, close the app, remove only notifications.dpapi, restart and subscribe again.
+
+Each configured probe target, limit, finish estimate and smoker deviation direction alerts once per cook per setting value. Defaults are 15 minutes lead and 25°F either side of the smoker goal, using the mean of available GMG ambient probes or the pit sensor. Estimates need a rising trend. Set the review delay in dashboard Settings before finishing. Reminders due before enabling are skipped. Failed sends retry after two minutes if still relevant. Alerts can be delayed or missed. Keep native alarms enabled.
+
+Source tests require segno from the Windows launcher dependencies.

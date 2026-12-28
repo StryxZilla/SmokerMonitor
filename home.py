@@ -420,6 +420,8 @@ def run():
                 if pair: pair.ready=True
                 dashboard.config(state="normal")
                 for widget in (intro,check,remove_button,key_row,connect_button): widget.pack_forget()
+                import push
+                push.attach(win,app.j,lock,button)
                 win.after(100,launch_dashboard)
         if dashboard["state"]=="normal":
             with lock: s=app.j.state(time.time())
@@ -446,7 +448,7 @@ def run():
 if __name__=="__main__":
     if "--self-test" in sys.argv:
         import tkinter as tk
-        import gmg_local
+        import gmg_local, push
         win=tk.Tk()
         win.withdraw()
         tk.PhotoImage(file=str(root/"192.png"))
