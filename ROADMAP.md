@@ -106,5 +106,7 @@ Apply these guidelines as features change. Preserve existing Windows setups, sav
 
 ## Later — ideas to evaluate
 
+- [ ] **Photo timestamps (low priority).** Optionally link a photo to a moment in a live or finished cook. Suggest the time taken when available, allow manual selection or correction, and let photos stay untagged. Show a small camera marker on the chart that opens the photo alongside the readings at that time.
+
 - [ ] Optional always-on hosting alongside Home Assistant, while keeping standalone Windows support.
 - [ ] Evaluate manual GMG temperature changes only after hardware verification and explicit approval. Keep device integrations read-only in the meantime.
