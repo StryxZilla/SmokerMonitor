@@ -235,3 +235,20 @@ class Tests(unittest.TestCase):
         j.change(dict(event,id=cid,t=self.t-150,note="Note"))
         other=j.create(self.t-300,"Other",self.t)
         with self.assertRaises(ValueError): j.change(dict(event,id=other))
+
+    def test_review_survives_photos_and_metadata(self):
+        j=self.j
+        cid=j.create(self.t-600,"Cook")
+        j.finish(cid,self.t,self.t)
+        def pending():
+            return j.state(self.t)["cooks"][0]["info"].get("reviewAt")
+        due=pending()
+        self.assertEqual(due,self.t+1800)
+        for i in range(4):
+            j.change(dict(action="save",id=cid,info={},photo="data:image/jpeg;base64,AA=="))
+            self.assertEqual(pending(),due)
+        j.change(dict(action="save",id=cid,info={"title":"New title","notes":"","rating":""}))
+        self.assertEqual(pending(),due)
+        j.change(dict(action="save",id=cid,info={},reviewed=True))
+        self.assertIsNone(pending())
+        self.assertEqual(len(j.detail(cid)["photos"]),4)

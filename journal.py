@@ -253,7 +253,7 @@ class Journal:
                         for label,x,y in zip(("Target","High alert","Low alert"),old,new):
                             record(n,label,x,y)
             data.update(changes)
-            if stop and (b.get("photo") or data.get("notes") or data.get("rating") or b.get("reviewed")):
+            if stop and (b.get("reviewed") or any(changes.get(k) for k in ("notes","lessons","rating"))):
                 data.pop("reviewAt",None)
             self.q("update cooks set info=? where id=?",(json.dumps(data),cid))
             if b.get("photo","").startswith("data:image/jpeg;base64,"):

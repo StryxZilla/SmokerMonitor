@@ -578,9 +578,12 @@ document.onclick=e=>{
  if(a.startsWith('open')){chosen=+a.slice(4);return go(state.cooks.find(c=>c.id===chosen).stop?'Detail':'Live')}
  if(a.startsWith('review')){
  const review=state.cooks.find(c=>c.id===+a.slice(6))
- dialog('How did it come out?', '<p>'+esc(review.info.title)+'</p><label>Take or choose a photo<input type=file name=file accept="image/*"></label>'+input('notes','Tasting notes',review.info.notes,'area')+input('lessons','Next time',review.info.lessons,'area')+input('rating','Rating (1–5)',review.info.rating,'number')+'<small>Save to dismiss this reminder.</small>',async({file,...info})=>{await post({action:'save',id:review.id,reviewed:true,info,photo:await photo(file)})})
+ if(!review||modal.open)return
+ shownReviews.add(review.id)
+ dialog('How did it come out?', '<p>'+esc(review.info.title)+'</p>'+(review.images?.length?'<small>'+review.images.length+' saved · no need to upload again</small>':'')+'<label>Add a photo (optional)<input type=file name=file accept="image/*"></label>'+input('notes','Tasting notes',review.info.notes,'area')+input('lessons','Next time',review.info.lessons,'area')+input('rating','Rating (1–5)',review.info.rating,'number')+'<small>Save completes the review. Later keeps the reminder active.</small>',async({file,...info})=>{await post({action:'save',id:review.id,reviewed:true,info,photo:await photo(file)})})
+ form.querySelector('[data-a=cancel]').textContent='Later'
  }
- if(a==='delay')dialog('Photo & tasting reminder','<p>Applies to future finishes. Set 0 for immediate review. Appears in Ember when open or on return.</p><label>Minutes after finish<input name=minutes type=number min=0 max=10080 required value='+state.minutes+'></label>',async d=>{await post(d)})
+ if(a==='delay')dialog('Photo & tasting reminder','<p>Applies to future finishes. Set 0 for immediate review. The review opens in PitLog when due or on your next visit. Uploading a photo alone keeps the reminder active.</p><label>Minutes after finish<input name=minutes type=number min=0 max=10080 required value='+state.minutes+'></label>',async d=>{await post(d)})
  if(a==='apply'||a==='plan'){
  const base=a==='apply'?i:state.plan
  const history=state.cooks.filter(c=>c.stop).map(c=>({...c,...classify(c.info)}))
@@ -660,14 +663,24 @@ view.onchange=e=>{
  if(k.startsWith('pair'))pair[+k.at(-1)]=v
  refresh()
 }
+const shownReviews=new Set()
+function promptReview(s){
+ if(document.hidden||modal.open||document.activeElement?.matches('input,select,textarea')||s.cooks.some(c=>!c.stop))return
+ const due=s.cooks.find(c=>c.info.reviewAt&&c.info.reviewAt<=s.now&&!shownReviews.has(c.id))
+ if(!due)return
+ const button=document.querySelector('#reminders [data-a="review'+due.id+'"]')
+ if(button)button.click()
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!modal.open)refresh()})
 refresh()
 function reminders(s){
  const due=s.cooks.filter(c=>c.info.reviewAt&&c.info.reviewAt<=s.now)
+ if(due.length)queueMicrotask(()=>{if(state===s)promptReview(s)})
  if(phone()){
   $('#reminders').innerHTML=due.length&&(tab==='Journal'||tab==='Detail'&&['Notes','Photos'].includes(pane)||tab==='Live'&&(!pane||pane==='Now'))?btn('review'+due[0].id,'Review '+esc(due[0].info.title)+(due.length>1?' + '+(due.length-1):''),'reviewDue'):''
   return
  }
- $('#reminders').innerHTML=due.map(c=>'<div class="warn row">How was '+esc(c.info.title)+'? '+btn('review'+c.id,'Add photo & comments')+'</div>').join('')
+ $('#reminders').innerHTML=due.map(c=>'<div class="warn row">How was '+esc(c.info.title)+'? '+btn('review'+c.id,'Review cook')+'</div>').join('')
 }
 setInterval(async()=>{
  if(tab==='Live'&&!modal.open&&document.activeElement?.tagName!=='SELECT')refresh()
