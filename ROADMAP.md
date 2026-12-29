@@ -61,6 +61,14 @@ This list tracks planned work. Check off an item only after its recovery or usag
 
 **Acceptance test** Change a target mid-cook with ETA hidden, close the dashboard, then reopen the finished cook and enable Show ETA. Verify both target periods, the estimates made while the browser was closed and the difference in minutes between a prediction and the observed target crossing.
 
+## Probe placement and prediction accuracy
+
+- [ ] Let users optionally classify each channel by role (food, ambient, built-in pit, setpoint or unknown). Keep physical socket identity separate. Never infer a confirmed position from a socket number.
+- [ ] For food probes, record the piece, insertion location and depth if known. For ambient probes, record rack, zone (for example back-left or front-right) and which piece they sit near. Allow several pieces and probes in one cook.
+- [ ] Suggest the last setup for that smoker, save a snapshot per cook and timestamp any moves. Replacing a probe or moving it between pieces should start a new trend segment without rewriting earlier readings.
+- [ ] Test whether pairing food probes with nearby ambient readings improves forecasts over the current pooled estimate. Keep a fallback for unknown placement or missing sensors. Keep setpoints out of measured temperatures.
+- [ ] Replay completed cooks using only information available at each forecast time. Compare timing error, range coverage and how often an ETA was available on separate held-out cooks before changing the default model.
+
 ## Next — live monitoring and access
 
 - [ ] **iPhone access during a cook.** Enable or disable a paired view from the running Windows app without restarting collection. Keep PC-only access as the default. Show who is connected and allow revocation. Review network and privacy options before implementation.
