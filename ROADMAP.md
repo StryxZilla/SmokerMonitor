@@ -34,6 +34,16 @@ This list tracks planned work. Check off an item only after its recovery or usag
 - [x] Adapt finish estimates to recent heating trends and disagreement among the GMG sensors.
 - [ ] Evaluate final target times across completed cooks and compare prediction errors by meat and cut.
 
+## Estimated completion history
+
+- [ ] Save each forecast when new readings or target changes trigger it, even with the dashboard closed. Store the forecast time, probe, target, predicted completion time, estimated range and algorithm version. Record when an estimate becomes unavailable and why. Preserve past predictions as originally made.
+- [ ] Add a **Show ETA** preference for live and historical charts. Keep the chart overlay off by default and preserve the existing live cards. Hiding estimates should not stop recording or change notification preferences.
+- [ ] Show how the predicted clock time changed over the cook in a separate strip aligned with the temperature chart. Hover or tap to inspect the prediction at that moment. Mark target changes and leave gaps when a forecast was unavailable.
+- [ ] Let the cook choose which food probe defines the overall ETA. Keep individual probe estimates available. Exclude ambient sensors and setpoints.
+- [ ] Compare predictions with the first recorded reading at or above the corresponding target. Keep that time distinct from when recording ended. Separate target revisions and flag gaps or unreached targets instead of inventing a finish time.
+
+**Acceptance test** Change a target mid-cook with ETA hidden, close the dashboard, then reopen the finished cook and enable Show ETA. Verify both target periods, the estimates made while the browser was closed and the difference in minutes between a prediction and the observed target crossing.
+
 ## Next — live monitoring and access
 
 - [ ] **iPhone access during a cook.** Enable or disable a paired view from the running Windows app without restarting collection. Keep PC-only access as the default. Show who is connected and allow revocation. Review network and privacy options before implementation.
