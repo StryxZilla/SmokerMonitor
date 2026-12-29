@@ -114,6 +114,8 @@ Apply these guidelines as features change. Preserve existing Windows setups, sav
 
 ## Later — ideas to evaluate
 
+- [ ] **Outdoor temperature by ZIP code (low priority).** Offer an optional ZIP or postal code in Settings. Confirm the matched location and cache its approximate coordinates locally. Explain what gets sent to the weather provider. Evaluate [Open-Meteo geocoding](https://open-meteo.com/en/docs/geocoding-api) and [weather data](https://open-meteo.com/en/docs) under its [free noncommercial terms](https://open-meteo.com/en/pricing). During cooks, save timestamped outdoor air temperature estimates with source and units, roughly every 15 minutes. Keep outdoor weather distinct from smoker ambient probes. Offer a chart toggle and cook summary for comparisons. Skip unavailable weather without interrupting collection or filling gaps with invented readings.
+
 - [ ] **Photo timestamps (low priority).** Optionally link a photo to a moment in a live or finished cook. Suggest the time taken when available, allow manual selection or correction, and let photos stay untagged. Show a small camera marker on the chart that opens the photo alongside the readings at that time.
 
 - [ ] Optional always-on hosting alongside Home Assistant, while keeping standalone Windows support.
