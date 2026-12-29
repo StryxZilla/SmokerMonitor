@@ -84,16 +84,30 @@ async function api(path,b){
   const temps=active?sample(now,active):[]
   const rows=['Flat','Point','Pit','Spare'].map((label,i)=>({label,n:i+1,t:now,v:temps[i]??null,status:temps[i]==null?'NO PROBE':'Live',high:[165,165,265,null][i]}))
   const grill=demo.off?{status:'Simulated off',rows:[],t:now}:{status:'Simulated',t:now,rows:temps.slice(4).map((v,i)=>({n:i+5,v}))}
-  return {mode:'demo',now,seen:now,grill,rows,minutes:demo.minutes,positions:demo.positions,plan:demo.plan,cooks:demo.cooks.map(({id,start,stop,info,photos})=>({id,start,stop,info,images:photos.slice().reverse()}))}
+  return {mode:'demo',now,seen:now,grill,rows,minutes:demo.minutes,positions:demo.positions,plan:demo.plan,cooks:demo.cooks.map(({id,start,stop,info,photos,tags})=>({id,start,stop,info,tags,images:photos.slice().reverse()}))}
  }
  if(path.startsWith('/cook/')){
   const c=demo.cooks.find(x=>x.id===+path.slice(6))
-  return {points:historyPoints(c,now),events:c.events.map((e,eventId)=>({...e,eventId})).sort((a,b)=>b.t-a.t),photos:c.photos}
+  const points=historyPoints(c,now),predictions=[]
+  if(!c.points)for(const [n,t,v] of points){
+   const target=c.info.targets?.[n]?.[0]
+   if(!target||n>2||v>=target||t<c.start+180)continue
+   const k=(n===1?100:128)/c.speed,limit=n===1?194:193
+   if(target>=limit)continue
+   const left=k*60*Math.log((limit-v)/(limit-target))
+   predictions.push({n,t,target,eta:t+left,early:t+.8*left,late:t+1.2*left})
+  }
+  return {points,predictions,events:c.events.map((e,eventId)=>({...e,eventId})).sort((a,b)=>b.t-a.t),photos:c.photos}
  }
  const next=JSON.parse(JSON.stringify(demo)),c=next.cooks.find(x=>x.id===b.id)
  let result
  let id=Math.max(0,...next.cooks.map(x=>x.id))+1
  switch(b.action){
+ case 'tag':c.tags??={};c.tags[b.photoId]=b.t;break
+ case 'placement':
+  c.info.setup??={}
+  c.info.setup[b.n]={role:b.role,piece:b.piece,location:b.location,depth:b.depth,since:now}
+  c.events.push({n:+b.n,t:now,note:'Placement · '+b.role+' · '+b.location});break
  case 'simulate':{
   next.off=!next.off
   const recording=next.cooks.find(c=>!c.stop)
@@ -135,7 +149,7 @@ async function api(path,b){
    if(b.info.targets)for(let n=1;n<=4;n++)['Target','High alert','Low alert'].forEach((l,k)=>log(n,l,c.info.targets?.[n]?.[k],b.info.targets[n]?.[k]))
   }
   Object.assign(c.info,b.info)
-  if(b.photo)c.photos.push(b.photo)
+  if(b.photo&&!c.photos.includes(b.photo))c.photos.push(b.photo)
   if(b.reviewed||b.info.rating||b.info.notes||b.info.lessons)delete c.info.reviewAt
   break
  case 'merge':
@@ -172,13 +186,93 @@ async function api(path,b){
  return result||b.id||id
 }
 
+let plot=[],selectionKey='',allSensors=[],etaChannel=0
+const masks=new Map()
+function visibleLines(lines){
+ return lines.filter((l,i)=>!masks.get(selectionKey)?.has(l.n??i))
+}
+function chooseLines(){
+ const choices=tab==='Compare'?plot:allSensors
+ const list=choices.map((l,i)=>'<label class=pick><input type=checkbox name="line'+i+'" '+(plot.includes(l)&&!masks.get(selectionKey)?.has(l.n??i)?'checked':'')+'><i style="background:'+l.color+'"></i>'+esc(l.label)+'</label>').join('')
+ const probes=tab==='Compare'?[]:[...new Set((detail.predictions||[]).map(r=>r.n))]
+ dialog('Chart lines',list+(probes.length?'<label>ETA history<select name=eta><option value=0>Off</option>'+probes.map(n=>'<option value='+n+(etaChannel===n?' selected':'')+'>Show ETA · CH '+n+'</option>').join('')+'</select></label>':'')+'<small>Hidden probes keep recording.</small>',async d=>{
+  const hidden=new Set()
+  choices.forEach((l,i)=>{if(!d['line'+i])hidden.add(l.n??i)})
+  if(tab!=='Compare'){
+   chartSource='both'
+   etaChannel=Number(d.eta||0)
+   try{localStorage.setItem('pitlog.eta',etaChannel)}catch{}
+  }
+  masks.set(selectionKey,hidden)
+ })
+}
+try{etaChannel=Number(localStorage.getItem('pitlog.eta')||0)}catch{}
+function etaStrip(){
+ if(!etaChannel||!detail?.predictions?.some(p=>p.n===etaChannel))return ''
+ return '<div id=etaHistory><small></small><svg width="100%" height="28"></svg></div>'
+}
+function plotETA(x,begin,end){
+ const strip=$('#etaHistory')
+ if(!strip)return ()=>''
+ const list=detail.predictions.filter(p=>p.n===etaChannel&&p.t-cook.start>=begin&&p.t-cook.start<=end)
+ const stamps=list.filter(p=>p.eta).map(p=>p.eta)
+ const lo=Math.min(...stamps),hi=Math.max(...stamps)
+ let path='',prev
+ for(const p of list){
+  if(p.eta)path+=(prev?.eta&&prev.target===p.target&&p.t-prev.t<125?'L':'M')+x(p.t-cook.start)+' '+(25-22*(p.eta-lo)/Math.max(1,hi-lo))+' '
+  prev=p
+ }
+ strip.querySelector('svg').innerHTML='<path stroke="#ac491d" stroke-width="2" fill="none" d="'+path+'"/>'
+ const label=p=>p?'CH '+p.n+' ETA · '+(p.eta?clock(p.eta)+' ('+clock(p.early)+' – '+clock(p.late)+')':p.reason||'Pending'):'No estimate'
+ strip.querySelector('small').textContent=label(list.at(-1))
+ return t=>{
+  const p=list.findLast(p=>p.t<=cook.start+t)
+  return '<div>'+esc(label(p&&cook.start+t-p.t<120?p:null))+'</div>'
+ }
+}
+function chartTools(canvas,ctx,x,begin,end,w,h,inspect,clear){
+ let hold,start
+ const when=px=>Math.min(cook.stop||state.now,cook.start+Math.max(begin,Math.min(end,begin+(px-42)/(w-66)*(end-begin))))
+ function menu(px,py){
+  if(modal.open||!canvas.isConnected)return
+  const stamp=when(px),c=cook
+  inspect(px,py)
+  dialog(clock(stamp),'<p>'+date(stamp)+' · '+duration(stamp-c.start)+' elapsed</p>'+btn('here','Add event here','primary'))
+  form.querySelector('[data-a=here]').onclick=ev=>{
+   ev.stopPropagation()
+   modal.close()
+   eventDialog(c,null,data=>api('/change',{...data,id:c.id}),stamp)
+  }
+ }
+ canvas.oncontextmenu=e=>{e.preventDefault();clearTimeout(hold);menu(e.offsetX,e.offsetY)}
+ canvas.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='touch'){
+   start=[e.offsetX,e.offsetY]
+   hold=setTimeout(()=>menu(...start),550)
+  }
+ })
+ canvas.addEventListener('pointermove',e=>{if(start&&Math.hypot(e.offsetX-start[0],e.offsetY-start[1])>9)clearTimeout(hold)})
+ for(const name of ['pointerup','pointercancel','pointerleave'])canvas.addEventListener(name,()=>clearTimeout(hold))
+ const photos=imagesFor(cook)
+ photos.forEach(({t},i)=>{
+  if(!t||t-cook.start<begin||t-cook.start>end)return
+  const marker=document.createElement('button')
+  marker.className='photoMarker';marker.title='Photo · '+clock(t);marker.textContent='📷'
+  marker.style.left=(canvas.offsetLeft+x(t-cook.start)-13)+'px'
+  marker.style.top=(canvas.offsetTop+h-53)+'px'
+  marker.onclick=()=>{album=photos;showPhoto(i)}
+  canvas.parentNode.append(marker)
+ })
+}
+
 let hoverPoint=null
 function graph(lines,events=[],compare=false){
+ lines=visibleLines(lines)
  const canvas=$('canvas'),ctx=canvas.getContext('2d'),w=canvas.clientWidth,h=canvas.clientHeight
  canvas.width=w*2;canvas.height=h*2;ctx.scale(2,2)
  const all=lines.flatMap(l=>l.points)
- if(!all.length){$('#hover').textContent='No readings for this selection';canvas.hidden=true;return}
- const end=Math.max(60,tab==='Live'&&cook?state.now-cook.start:0,...lines.map(l=>l.points.at(-1)?.[1]||0))
+ if(!all.length){$('#hover').textContent='Select Lines to show readings';canvas.hidden=true;return}
+ const end=Math.max(60,!compare&&cook?(cook.stop||state.now)-cook.start:0,...lines.map(l=>l.points.at(-1)?.[1]||0))
  const begin=range&&!compare?Math.max(0,end-range):0
  let lo=Infinity,hi=-Infinity
  for(const [,t,v] of all)if(t>=begin){lo=Math.min(lo,v);hi=Math.max(hi,v)}
@@ -201,12 +295,13 @@ function graph(lines,events=[],compare=false){
   ctx.strokeStyle=ctx.fillStyle=l.color;ctx.lineWidth=l.n>=5?1.8:2.5;ctx.beginPath()
   let prev
   for(let [,t,v] of l.points)if(t>=begin){
-   if(prev==null||t-prev>120){ctx.moveTo(x(t),y(v));ctx.fillRect(x(t)-2,y(v)-2,4,4)}
+   if(prev==null||t-prev>(l.n===9?1200:l.n>=5?60:120)){ctx.moveTo(x(t),y(v));ctx.fillRect(x(t)-2,y(v)-2,4,4)}
    else ctx.lineTo(x(t),y(v))
    prev=t
   }
   ctx.stroke()
  }
+ const etaAt=compare?()=>'':plotETA(x,begin,end)
  const baseline=ctx.getImageData(0,0,canvas.width,canvas.height)
  const tip=document.createElement('div'),panel=canvas.closest('.panel')
  tip.className='chartTip';tip.hidden=true;panel.append(tip)
@@ -234,7 +329,7 @@ function graph(lines,events=[],compare=false){
    const a=l.points[low-1],b=l.points[low]
    const p=a&&(!b||t-a[1]<=b[1]-t)?a:b
    let value='—'
-   if(p&&p[1]>=begin&&Math.abs(p[1]-t)<=(l.n>=5?30:60)){
+   if(p&&p[1]>=begin&&Math.abs(p[1]-t)<=(l.n===9?480:l.n>=5?30:60)){
     value=p[2].toFixed(1)+'°F'
     ctx.setLineDash([]);ctx.lineWidth=1.8;ctx.strokeStyle='#fff';ctx.fillStyle=l.color
     ctx.beginPath();ctx.arc(x(p[1]),y(p[2]),4,0,2*Math.PI);ctx.fill();ctx.stroke()
@@ -242,7 +337,7 @@ function graph(lines,events=[],compare=false){
    if(outputs[i])outputs[i].textContent=value
    return '<div><i style="background:'+l.color+'"></i><span>'+esc(l.label)+'</span><b>'+value+'</b></div>'
   })
-  tip.innerHTML='<strong>'+heading+'</strong>'+values.join('')
+  tip.innerHTML='<strong>'+heading+'</strong>'+values.join('')+etaAt(t)
   tip.hidden=false
   const box=panel.getBoundingClientRect(),rect=canvas.getBoundingClientRect()
   const left=rect.left-box.left+x(t),top=rect.top-box.top+py
@@ -255,6 +350,7 @@ function graph(lines,events=[],compare=false){
   hoverPoint={x:e.clientX,y:e.clientY,tab,id:cook?.id}
   inspect(e.offsetX,e.offsetY)
  }
+ if(!compare)chartTools(canvas,ctx,x,begin,end,w,h,inspect,clear)
  canvas.onpointerleave=canvas.onpointercancel=clear
  canvas.onpointerup=e=>{if(e.pointerType==='touch')clear()}
  if(hoverPoint&&hoverPoint.tab===tab&&hoverPoint.id===cook?.id){
@@ -265,13 +361,16 @@ function graph(lines,events=[],compare=false){
 }
 function series(d,c,n){return d.points.filter(p=>p[0]===n).map(([i,t,v])=>[i,t-c.start,v])}
 function chart(lines,compare=false){
+ selectionKey=compare?'compare':String(cook?.id)
+ plot=lines
+ lines=visibleLines(lines)
  const latest=Math.max(...lines.map(l=>l.points.at(-1)?.[1]??0))
  const legend=compare?'':'<div class="traces">'+lines.map(l=>{
-  const label=l.n<5?l.label:['GMG pit','GMG 1','GMG 2','Setpoint'][l.n-5]
-  const offline=tab==='Live'&&l.n>=5&&!measuredHeat(state.grill,state.now)
+  const label=l.n===9?'Outdoors':l.n<5?l.label:['GMG pit','GMG 1','GMG 2','Setpoint'][l.n-5]
+  const offline=tab==='Live'&&l.n>=5&&l.n<=8&&!measuredHeat(state.grill,state.now)
   return '<div class="'+(offline?'dim':'')+'" title="'+esc(l.label)+'"><span><i class="'+(l.n===8?'dash':'dot')+'" style="color:'+l.color+';background:'+l.color+'"></i>'+esc(label)+'</span><output>'+(!offline&&latest-l.points.at(-1)[1]<90?l.points.at(-1)[2].toFixed(1)+'°':'—')+'</output></div>'
  }).join('')+'</div>'
- return panel(compare?'Elapsed time · °F':'Temperature',legend+'<canvas aria-label="Temperature history"></canvas><div id=hover>Hover or drag for readings · °F</div>',compare?'':'<select id=range aria-label="Time range">'+[0,3600,1800].map((v,i)=>'<option value='+v+(range===v?' selected':'')+'>'+['Full cook','Last hour','Last 30 min'][i]+'</option>').join('')+'</select>')
+ return panel(compare?'Elapsed time · °F':'Temperature',legend+'<canvas aria-label="Temperature history"></canvas><div id=hover>Hover or drag for readings · °F</div>'+(compare?'':etaStrip()),btn('lines','Lines')+(compare?'':'<select id=range aria-label="Time range">'+[0,3600,1800].map((v,i)=>'<option value='+v+(range===v?' selected':'')+'>'+['Full cook','Last hour','Last 30 min'][i]+'</option>').join('')+'</select>'))
 }
 // The simulated sensors are regularly sampled and follow a smooth heating curve.
 function simulatedForecast(r,target){
@@ -330,29 +429,29 @@ function paginate(box){
  box.insertAdjacentHTML('beforeend','<div class="pagenav">'+(page?btn('prev','‹ Prev'):'<span></span>')+'<small>'+(page+1)+' / '+pages.length+'</small>'+(page+1<pages.length?btn('next','Next ›'):'<span></span>')+'</div>')
 }
 function eventEdit(e){
- return e.eventId==null||/^(Telemetry gap$|(Target|High alert|Low alert|Smoker goal) · )/.test(e.note)?'':btn('changeEvent'+e.eventId,'Edit','link')
+ return e.eventId==null||/^(Telemetry gap$|Placement · |Collector restarted|Recording resumed|(Target|High alert|Low alert|Smoker goal) · )/.test(e.note)?'':btn('changeEvent'+e.eventId,'Edit','link')
 }
-function eventDialog(c,e,post){
+function eventDialog(c,e,post,initial){
  const kinds=['Wrap','Sear','Rest','Smoker setting','Flip','Pull','Transport','Slice','Spritz','Note']
  const kind=kinds.find(x=>e?.note===x||e?.note.startsWith(x+' · '))||(e?'Note':'Wrap')
  const text=e?(e.note===kind?'':e.note.startsWith(kind+' · ')?e.note.slice(kind.length+3):e.note):''
  const local=t=>{const d=new Date(t*1000);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}
- const original=e?.t??c.stop??state.now
+ const original=e?.t??initial??c.stop??Date.now()/1000
  const options=kinds.map(x=>'<option'+(kind===x?' selected':'')+'>'+x+'</option>').join('')
  dialog(e?'Edit event':'Add event','<label>When<input type="datetime-local" name=when required min="'+local(c.start)+'" value="'+local(original)+'"></label><div class=filters><label>Event<select name=kind>'+options+'</select></label><label>Channel<select name=n>'+['Entire cook','CH 1','CH 2','CH 3','CH 4'].map((x,n)=>'<option value='+n+(n===e?.n?' selected':'')+'>'+x+'</option>').join('')+'</select></label></div>'+input('note','Details or new setting',text),async d=>{
   const stamp=d.when===local(original)?original:Math.max(c.start,new Date(d.when).getTime()/1000)
   if(d.when<local(c.start)||!Number.isFinite(stamp)||stamp>(c.stop??Date.now()/1000))throw Error('Choose a time during this cook.')
-  await post({action:'event',eventId:e?.eventId,t:stamp,n:d.n,note:d.kind+(d.note.trim()?' · '+d.note.trim():'')})
+  await post({action:'event',eventId:e?.eventId,before:e?.note,t:stamp,n:d.n,note:d.kind+(d.note.trim()?' · '+d.note.trim():'')})
  })
 }
-function counts(){
+function counts(verbose=false){
  const totals={}
  for(const [n,t] of detail.points){
-  const x=totals[n]??={count:0,last:null,gaps:0}
+  const x=totals[n]??={count:0,last:null,gaps:0,first:t}
   if(x.last!=null&&t-x.last>(n<=4?120:60))x.gaps++
   x.last=t;x.count++
  }
- return Object.entries(totals).map(([n,x])=>sensor(+n)+' · '+x.count+(x.count===1?' reading':' readings')+(x.gaps?' · '+x.gaps+' gap'+(x.gaps===1?'':'s'):'')).join('\n')||'No samples yet'
+ return Object.entries(totals).map(([n,x])=>sensor(+n)+' · '+x.count+(x.count===1?' reading':' readings')+(verbose?' · '+clock(x.last)+(x.count>1?' · ~'+Math.round((x.last-x.first)/(x.count-1))+'s':''):'')+(x.gaps?' · '+x.gaps+' gap'+(x.gaps===1?'':'s'):'')).join('\n')||'No samples yet'
 }
 function editGoals(info,post){
  const field=(name,value,label,min='')=>'<input type=number step=any inputmode=decimal aria-label="'+label+'" name="'+name+'" placeholder="—" '+min+' value="'+esc(value??'')+'">'
@@ -373,7 +472,7 @@ function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals){
  reminders(state)
  const title=esc(i?.title||state.plan?.title||'Ready to cook')
  const commands=live?(c?btn('event','+ Event','primary')+btn('menu','Options'):btn('plan','Choose cook')+btn('start','Start','primary')):btn('back','‹ Journal')+btn('edit','Edit & rate','primary')
- const subtitle=c?(live?'Recording':' '+date(c.start))+' · '+duration((c.stop||state.now)-c.start)+(i.partial?' · Partial':''):'Automatic detection on'
+ const subtitle=c?(live?(state.recovery?'Interrupted':'Recording'):' '+date(c.start))+' · '+duration((c.stop||state.now)-c.start)+(i.partial?' · Partial':''):'Automatic detection on'
  view.innerHTML='<div class="phoneTitle"><h1>'+title+'</h1><small>'+esc(subtitle)+'</small></div>'+
  (c?segments(tabs,pane):'')+'<div class="stage"></div><div class="commands">'+commands+'</div>'
  const stage=$('.stage')
@@ -418,6 +517,8 @@ function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals){
    if(old){note('Mirroring',old.info.title);note('Previous lessons',old.info.lessons)}
    note('Cook',i.title)
    note('Readings saved',counts())
+   if(!live)note('ETA accuracy',accuracy())
+   note('Placement',placements(i))
    if(i.smokerGoal)note('Smoker goal',i.smokerGoal+'°F')
    fields.forEach(([k,l])=>note(l,i[k]))
    Object.entries(i.targets||{}).forEach(([n,a])=>note('CH '+n,'Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°'))
@@ -515,13 +616,15 @@ function renderCook(live){
  const source=!hasGrill?'signals':!hasSignals?'grill':chartSource
  const channels=source==='both'?[1,2,3,4,5,6,7,8]:source==='grill'?[5,6,7,8]:[1,2,3,4]
  const palette=[...colors,'#2148ad','#b2367d','#168899','#535d59']
- const lines=channels.map(n=>({
+ allSensors=[1,2,3,4,5,6,7,8].map(n=>({
   n,color:palette[n-1],points:c?series(detail,c,n):[],
   label:n>4?sensor(n):(live?rows.find(r=>r.n===n)?.label:i.channels?.[n-1])||'CH '+n
  })).filter(l=>l.points.length)
+ if(detail?.outdoor?.length)allSensors.push({n:9,label:'Outdoors',color:'#536680',points:detail.outdoor.map(p=>[9,p.t-c.start,p.v])})
+ const lines=allSensors.filter(l=>channels.includes(l.n)||l.n===9)
  if(phone())return phoneCook(live,c,i,rows,lines,hasGrill,hasSignals)
  if(live){
-  const status=c?'Recording · '+duration(state.now-c.start):'Automatic detection on'
+  const status=state.recovery?'Paused for recovery':c?'Recording · '+duration(state.now-c.start):'Automatic detection on'
   const controls=c?btn('event','+ Add event','primary')+btn('menu','Cook options ▾'):btn('plan','Choose cook')+btn('start','Start cook','primary')
   view.innerHTML='<div class="status"><span>'+esc(status)+'</span><small>'+ (state.seen?'Updated '+clock(state.seen):'')+'</small></div>'+
     '<div class="hero"><h1>'+esc(i?.title||state.plan?.title||'Ready to cook')+'</h1><div class="actions">'+controls+'</div></div>'+
@@ -540,7 +643,7 @@ function renderCook(live){
  if(old)view.innerHTML+=panel('Mirroring '+old.info.title,'<p class=text>'+esc([i.meat,i.equipment,i.recipe,old.info.lessons].filter(Boolean).join('\n'))+'</p>')
  }
  view.innerHTML+=chart(lines)+panel('Timeline',detail.events.map(e=>'<div class=line><small>'+clock(e.t)+(e.n?' · CH '+e.n:'')+'</small>　'+esc(e.note)+' '+eventEdit(e)+'</div>').join('')||'<p>Events will appear here.</p>',live?'':btn('event','+ Event'))+
- panel('Cook notes','<div class=line><small>Readings saved</small><p class=text>'+esc(counts())+'</p></div>'+(i.smokerGoal?'<p>Smoker goal · '+i.smokerGoal+'°F</p>':'')+fields.map(([k,l])=>i[k]?'<div class=line><small>'+l+'</small><p class=text>'+esc(i[k])+'</p></div>':'').join('')+Object.entries(i.targets||{}).map(([n,a])=>'<p>CH '+n+' · Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°</p>').join(''))
+ panel('Cook notes',(!live&&accuracy()?'<div class=line><small>ETA accuracy</small><p class=text>'+esc(accuracy())+'</p></div>':'')+(placements(i)?'<p class=text>'+esc(placements(i))+'</p>':'')+'<div class=line><small>Readings saved</small><p class=text>'+esc(counts())+'</p></div>'+(i.smokerGoal?'<p>Smoker goal · '+i.smokerGoal+'°F</p>':'')+fields.map(([k,l])=>i[k]?'<div class=line><small>'+l+'</small><p class=text>'+esc(i[k])+'</p></div>':'').join('')+Object.entries(i.targets||{}).map(([n,a])=>'<p>CH '+n+' · Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°</p>').join(''))
  graph(lines,detail.events.map(e=>({...e,t:e.t-c.start})))
 }
 const cuts={
@@ -566,8 +669,98 @@ function classify(info){
 }
 const fields=[['protein','Meat'],['cut','Cut'],['meat','Cut, pieces, weight & thickness'],['equipment','Smoker & settings'],['recipe','Recipe, rub & method'],['rating','Rating (1–5)'],['notes','Doneness, flavor & texture'],['lessons','What to repeat or change']]
 let album=[],photoIndex=0,galleryCook=0
+function localTime(t){
+ const d=new Date(t*1000)
+ return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)
+}
+function tagPhoto(){
+ const {src,c,t,key}=album[photoIndex]
+ modal.close()
+ dialog('Photo time','<p>'+esc(c.info.title)+'</p><label>When<input name=when type=datetime-local value="'+(t?localTime(t):'')+'" min="'+localTime(c.start)+'" max="'+localTime(c.stop||state.now)+'"></label><small>Clear the time to remove the chart marker.</small>',async d=>{
+  const stamp=d.when?Math.max(c.start,new Date(d.when).getTime()/1000):null
+  if(d.when&&(d.when<localTime(c.start)||stamp>(c.stop||Date.now()/1000)))throw Error('Choose a time within this cook.')
+  await api('/change',{action:'tag',id:c.id,photoId:key,t:stamp})
+ })
+}
+async function uploadMany(id){
+ const files=Array.from(form.elements.file?.files||[])
+ const notice=form.querySelector('p[role]')
+ const failed=[]
+ const control=form.elements.file
+ for(let i=0;i<files.length;i++){
+  const file=files[i]
+  if(control.done?.get(file)===id)continue
+  notice.textContent='Photo '+(i+1)+' of '+files.length
+  try{
+   const item=await preparePhoto(file)
+   const c=state.cooks.find(x=>x.id===id)
+   const stamp=item.taken&&item.taken>=c.start&&item.taken<=(c.stop||state.now)&&window.confirm('Tag '+file.name+' at '+clock(item.taken)+' on this cook?')?item.taken:null
+   await api('/change',{action:'save',id,info:{},photo:item.photo,taken:stamp})
+   control.done??=new Map()
+   control.done.set(file,id)
+  }catch{failed.push(file.name)}
+ }
+ if(failed.length)throw Error('Could not save '+failed.join(', ')+'. Try again or select a JPEG copy. Saved photos are kept.')
+}
+function setupProbe(c,n=1){
+ const load=k=>c.info.setup?.[k]||state.lastSetup?.[k]||{}
+ const roleList=['auto','food','ambient','pit','unknown']
+ const labels=['Automatic','Food','Ambient','Built-in pit','Unknown']
+ dialog('Probe placement','<div class=filters><label>Sensor<select name=n>'+[1,2,3,4,5,6,7].map(k=>'<option value='+k+'>'+esc(sensor(k))+'</option>').join('')+'</select></label><label>Role<select name=role>'+roleList.map((r,i)=>'<option value='+r+'>'+labels[i]+'</option>').join('')+'</select></label></div>'+input('piece','Piece or nearest food','')+input('location','Position or rack','')+input('depth','Insertion depth or notes','')+'<small>Saving starts a new trend segment for this sensor.</small>',async d=>{await api('/change',{action:'placement',id:c.id,...d})})
+ const choose=form.elements.n
+ choose.value=String(n)
+ choose.onchange=()=>{const v=load(choose.value);for(const k of ['role','piece','location','depth'])form.elements[k].value=v[k]||(k==='role'?'auto':'')}
+ choose.onchange()
+}
+function weatherDialog(){
+ dialog('Outdoor temperature','<p>'+esc(state.weather||'Off')+'</p><small>Optional. Open-Meteo receives your postal code for lookup and approximate coordinates during cooks. Free for noncommercial use. <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></small>'+input('postal','ZIP or postal code','')+'<div id=places></div>'+(state.weather?btn('weatherOff','Turn off','link'):''),async d=>{
+  if(d.place!=null){
+   await api('/change',{action:'weather',choice:+d.place})
+   return
+  }
+  const names=await api('/change',{action:'locate',postal:d.postal.trim()})
+  if(!names.length)throw Error('Location not found.')
+  form.elements.postal.disabled=true
+  $('#places').innerHTML='<label>Confirm location<select name=place>'+names.map((name,i)=>'<option value='+i+'>'+esc(name)+'</option>').join('')+'</select></label>'
+  throw Error('Confirm the location and save to enable.')
+ })
+}
+function recoverDialog(){
+ const r=state.recovery
+ dialog('Interrupted cook','<p>Last reading '+date(r.last)+' · '+clock(r.last)+'</p><p>'+r.buffered+' readings held separately.</p><label>What happened?<select name=choice><option value=resume>Resume the same cook</option><option value=finish>Finish at last reading</option><option value=split>Start a separate cook</option></select></label><small>Resume adds buffered readings. A separate cook starts with them. Finish leaves them unassigned.</small>',async d=>{await api('/change',{action:'recover',id:r.id,choice:d.choice});return 'Live'})
+}
+function placements(i){
+ return Object.entries(i.setup||{}).map(([n,v])=>[sensor(+n),v.role,v.piece,v.location,v.depth].filter(Boolean).join(' · ')).join('\n')
+}
+function accuracy(){
+ const segments=[]
+ for(const n of new Set((detail.predictions||[]).map(r=>r.n))){
+  const rows=detail.predictions.filter(r=>r.n===n)
+  const pts=detail.points.filter(p=>p[0]===n)
+  let a=0
+  while(a<rows.length){
+   let b=a+1
+   while(b<rows.length&&rows[b].target===rows[a].target)b++
+   const goal=rows[a].target
+   if(!goal){a=b;continue}
+   const j=pts.findIndex(p=>p[1]>=rows[a].t-1&&p[1]<(rows[b]?.t??Infinity)&&p[2]>=goal)
+   const hit=pts[j]?.[1]
+   const estimates=rows.slice(a,b).filter(p=>p.eta&&p.t<hit)
+   const p=estimates.filter(e=>e.t<=hit-1800).at(-1)||estimates[0]
+   const delta=p?Math.round((p.eta-hit)/60):0
+   const label=!hit?'No crossing recorded':!j||hit-pts[j-1][1]>120?'Crossing uncertain':!p?'No prior estimate':clock(hit)+' · '+Math.abs(delta)+'m '+(delta>0?'late':delta<0?'early':'error')+' at '+Math.round((hit-p.t)/60)+'m out'
+   segments.push('CH '+n+' · '+goal+'°F · '+label)
+   a=b
+  }
+ }
+ return segments.join('\n')
+}
+
 function imagesFor(c){
- return (c.images||[]).map(src=>({src,c}))
+ return (c.images||[]).map((src,i)=>{
+  const key=src.startsWith('/photo/')?+src.split('/').pop():c.images.length-1-i
+  return {src,c,key,t:c.tags?.[key]??state.photoTimes?.[key]}
+ })
 }
 function cover(c){
  const photos=imagesFor(c)
@@ -584,8 +777,8 @@ function galleryGrid(entries){
 }
 function showPhoto(index){
  photoIndex=(index+album.length)%album.length
- const {src,c}=album[photoIndex]
- form.innerHTML='<div class="row"><small>'+date(c.start)+' · '+(photoIndex+1)+' / '+album.length+'</small>'+btn('cancel','Close')+'</div><img class="fullPhoto" src="'+esc(src)+'" alt="'+esc(c.info.title)+'"><div class="photoNav">'+(album.length>1?btn('older','‹'):'')+btn('visit'+c.id,esc(c.info.title)+' ›','visit')+(album.length>1?btn('newer','›'):'')+'</div>'
+ const {src,c,t}=album[photoIndex]
+ form.innerHTML='<div class="row"><small>'+date(c.start)+' · '+(photoIndex+1)+' / '+album.length+'</small>'+btn('cancel','Close')+'</div><img class="fullPhoto" src="'+esc(src)+'" alt="'+esc(c.info.title)+'">'+btn("tagPhoto",t?"Photo · "+clock(t):"Tag time","link")+'<div class="photoNav">'+(album.length>1?btn('older','‹'):'')+btn('visit'+c.id,esc(c.info.title)+' ›','visit')+(album.length>1?btn('newer','›'):'')+'</div>'
  if(!modal.open)modal.showModal()
 }
 function albumView(s){
@@ -609,6 +802,7 @@ async function refresh(){
  $('#backup').textContent=tab==='Settings'&&s.backup?'Browser storage · '+s.backup:''
  let active=s.cooks.find(c=>!c.stop)
  $('aside').textContent=[s.error,...s.rows.filter(r=>r.v!=null&&(r.alarm||active?.info.targets?.[r.n]?.some((x,i)=>x!=null&&(i===1?r.v>=x:i===2&&r.v<=x)))).map(r=>'CH '+r.n+' alert · '+r.v+'°F')].filter(Boolean).join(' · ')
+ if(s.recovery)$('aside').innerHTML=btn('recover','Interrupted cook · Review '+s.recovery.buffered+' buffered readings')
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab||(['Gallery','Detail'].includes(tab)&&b.dataset.tab==='Journal')))
  if(tab==='Settings'){
  cook=active
@@ -657,12 +851,13 @@ function dialog(title,body,save){
  if(!save)return
  let submit=form.querySelector('.primary')
  submit.disabled=true
- try{let next=await save(Object.fromEntries(new FormData(form)));modal.close();go(next||tab)}
+ try{let next=await save(Object.fromEntries(new FormData(form)));modal.close();if(next)go(next);else refresh()}
  catch(err){form.querySelector('p[role]').textContent=err.message}
  finally{submit.disabled=false}
  }
 }
 function go(name){hoverPoint=null;page=0;pane='';tab=name;range=0;window.scrollTo(0,0);refresh()}
+async function preparePhoto(file){return {photo:await photo(file)}}
 async function photo(file){
  if(!file?.size)return ''
  let img
@@ -677,19 +872,24 @@ document.onclick=e=>{
  if(b.dataset.tab)return go(b.dataset.tab)
  let a=b.dataset.a,id=cook?.id,i=cook?.info
  if(!a)return
- const post=data=>api('/change',{action:a,id,...data})
+ const post=data=>api('/change',{action:a,id,...data,...(data.action==='save'&&i&&(!data.id||data.id===id)?{expected:i}:{})})
  if(a==='gallery'||a.startsWith('album')){galleryCook=+a.slice(5)||0;return go('Gallery')}
  if(a.startsWith('zoom'))return showPhoto(+a.slice(4))
  if(a==='older'||a==='newer')return showPhoto(photoIndex+(a==='older'?-1:1))
  if(a.startsWith('visit')){
   modal.close();chosen=+a.slice(5);go(state.cooks.find(c=>c.id===chosen).stop?'Detail':'Live');pane='Notes';return
  }
+ if(a==='tagPhoto')return tagPhoto()
+ if(a==='setupProbe')return setupProbe(cook)
+ if(a==='recover')return recoverDialog()
+ if(a==='weather')return weatherDialog()
+ if(a==='weatherOff')return api('/change',{action:'weather',choice:null}).then(()=>{modal.close();refresh()})
  if(a==='upload'){
   const single=tab==='Detail'
   const picker=single?'':'<label>Cook<select name=cid>'+state.cooks.map(c=>'<option value='+c.id+(c.id===galleryCook?' selected':'')+'>'+esc(c.info.title)+' · '+date(c.start)+'</option>').join('')+'</select></label>'
-  return dialog('Add photo',picker+'<label>Take or choose a picture<input required name=file type=file accept="image/*"></label>',async d=>{
+  return dialog('Add photo',picker+'<label>Take or choose a picture<input required name=file multiple type=file accept="image/*,.heic,.heif"></label>',async d=>{
    const selected=single?id:+d.cid
-   await post({action:'save',id:selected,info:{},photo:await photo(d.file)})
+   await uploadMany(selected)
    if(galleryCook&&!single)galleryCook=selected
   })
  }
@@ -703,11 +903,13 @@ document.onclick=e=>{
   const r=state.rows.find(x=>x.n===+a.slice(7))
   return dialog('Channel '+r.n,card(r)+'<p>'+esc(r.status)+' · '+(r.t?clock(r.t):'No reading')+'</p><small>'+(measuredHeat(state.grill,state.now)?'GMG estimates use the measured cook-space temperature and recent heating rate.':'Estimates use the recent Signals heating rate.')+' Keep native alarms enabled.</small>')
  }
- if(a==='menu')return dialog('Cook options','<div class="menu">'+btn('goals','Targets & alerts')+btn('apply','Pick cook')+btn('coverage','Saved readings')+btn('edit','Edit cook details')+btn('end','Finish cook','finish')+'</div>')
+ if(a==='lines')return chooseLines()
+ if(a==='menu')return dialog('Cook options','<div class="menu">'+btn('goals','Targets & alerts')+btn('setupProbe','Probe placement')+btn('apply','Pick cook')+btn('coverage','Saved readings')+btn('edit','Edit cook details')+btn('end','Finish cook','finish')+'</div>')
  if(b.closest('.menu'))modal.close()
  if(a==='goals')return editGoals(i,post)
- if(a==='coverage')return dialog('Saved readings','<p class=text>'+esc(counts())+'</p><small>Gaps between saved readings longer than 2 minutes for Signals or 1 minute for GMG. After finishing, use Merge CSV to add missing Signals readings.</small>')
+ if(a==='coverage')return dialog('Saved readings','<small>Count · last reading · average interval</small><p class=text>'+esc(counts(true))+'</p>'+((state.grill?.rows||[]).filter(r=>r.reason).map(r=>'<p>'+esc(sensor(r.n)+' · '+r.reason)+'</p>').join(''))+'<small>Signals checked '+(state.seen?clock(state.seen):'—')+'. Gaps between saved readings longer than 2 minutes for Signals or 1 minute for GMG. After finishing, use Merge CSV to add missing Signals readings.</small>')
  if(['signals','grill','both'].includes(a)){
+  masks.delete(String(cook?.id))
   chartSource=a
   try{localStorage.setItem('ember.chartSource',a)}catch{}
   return refresh()
@@ -721,7 +923,7 @@ document.onclick=e=>{
  const review=state.cooks.find(c=>c.id===+a.slice(6))
  if(!review||modal.open)return
  shownReviews.add(review.id)
- dialog('How did it come out?', '<p>'+esc(review.info.title)+'</p>'+(review.images?.length?'<small>'+review.images.length+' saved · no need to upload again</small>':'')+'<label>Add a photo (optional)<input type=file name=file accept="image/*"></label>'+input('notes','Tasting notes',review.info.notes,'area')+input('lessons','Next time',review.info.lessons,'area')+input('rating','Rating (1–5)',review.info.rating,'number')+'<small>Save completes the review. Later keeps the reminder active.</small>',async({file,...info})=>{await post({action:'save',id:review.id,reviewed:true,info,photo:await photo(file)})})
+ dialog('How did it come out?', '<p>'+esc(review.info.title)+'</p>'+(review.images?.length?'<small>'+review.images.length+' saved · no need to upload again</small>':'')+'<label>Add a photo (optional)<input type=file name=file accept="image/*"></label>'+input('notes','Tasting notes',review.info.notes,'area')+input('lessons','Next time',review.info.lessons,'area')+input('rating','Rating (1–5)',review.info.rating,'number')+'<small>Save completes the review. Later keeps the reminder active.</small>',async({file,...info})=>{await uploadMany(review.id);await post({action:'save',id:review.id,reviewed:true,info})})
  form.querySelector('[data-a=cancel]').textContent='Later'
  }
  if(a==='delay')dialog('Photo & tasting reminder','<p>Applies to future finishes. Set 0 for immediate review. The review opens in PitLog when due or on your next visit. Uploading a photo alone keeps the reminder active.</p><label>Minutes after finish<input name=minutes type=number min=0 max=10080 required value='+state.minutes+'></label>',async d=>{await post(d)})
@@ -771,12 +973,13 @@ document.onclick=e=>{
  loadTargets(base,history.find(c=>c.id===base?.mirror)?.info)
  if(base?.mirror&&history.some(c=>c.id===base.mirror)){copy.value=String(base.mirror);mirrored=!!copy.value}
  }
- if(a==='edit')dialog('Cook details',input('title','Name',i.title)+fields.map(([k,l])=>['protein','cut'].includes(k)?'<label>'+l+'<select name='+k+'>'+options(k==='protein'?Object.keys(cuts):[...new Set(Object.values(cuts).flat())].sort(),'Unspecified').replace('<option>'+i[k]+'</option>','<option selected>'+esc(i[k])+'</option>')+'</select></label>':input(k,l,i[k],k==='rating'?'number':['recipe','notes','lessons'].includes(k)?'area':'text')).join('')+'<label>Add photo<input name=file type=file accept="image/*"></label>',async ({file,...info})=>{await post({action:'save',info,photo:await photo(file)})})
+ if(a==='edit')dialog('Cook details',input('title','Name',i.title)+fields.map(([k,l])=>['protein','cut'].includes(k)?'<label>'+l+'<select name='+k+'>'+options(k==='protein'?Object.keys(cuts):[...new Set(Object.values(cuts).flat())].sort(),'Unspecified').replace('<option>'+i[k]+'</option>','<option selected>'+esc(i[k])+'</option>')+'</select></label>':input(k,l,i[k],k==='rating'?'number':['recipe','notes','lessons'].includes(k)?'area':'text')).join('')+'<label>Add photo<input name=file multiple type=file accept="image/*,.heic,.heif"></label>',async ({file,...info})=>{await uploadMany(id);await post({action:'save',info})})
  if(a==='start'){
   const plan=state.plan
   dialog('Start cook',input('title','Cook name',plan?.title)+targetFields(),async data=>{await post({title:data.title,...setupGoals(data,plan)})})
   loadTargets(plan,state.cooks.find(c=>c.id===plan?.mirror)?.info)
  }
+ if(a==='end'&&state.recovery)return recoverDialog()
  if(a==='end')dialog('Finish recording?','<p>This closes the journal entry. The smoker is unaffected.</p>',async()=>{await post({});chosen=id;return 'Detail'})
  if(a==='event')return eventDialog(cook,null,post)
  if(a.startsWith('changeEvent'))return eventDialog(cook,detail.events.find(e=>e.eventId===Number(a.slice(11))),post)
@@ -786,8 +989,15 @@ document.onclick=e=>{
  }
  if(a==='merge')dialog('Fill gaps from CSV','<p>'+esc(i.title)+'</p><small>Choose only this cook. Include a header, ISO timestamps with UTC offset and 1–4 °F columns in channel order. Existing readings win. The cook expands to include the file.</small><input name=file required type=file accept=".csv">',async d=>{
   let result
-  try{result=await post({csv:await d.file.text()})}
-  catch{throw Error('Check timestamp offsets, channel columns and overlap with this finished cook.')}
+  try{
+   const csv=await d.file.text()
+   if(state.mode==='live'){
+    const preview=await post({action:'preview',csv})
+    if(!window.confirm(preview.added+' candidate readings · '+date(preview.start)+' '+clock(preview.start)+' to '+date(preview.stop)+' '+clock(preview.stop)+'\n'+preview.channels.join(' / ')+'\nMerge into '+i.title+'?'))throw Error('Cancelled')
+   }
+   result=await post({csv})
+  }
+  catch(e){if(e.message==='Cancelled')throw Error('Merge cancelled.');throw Error('Check timestamp offsets, channel columns and overlap with this finished cook.')}
   window.alert(result.added+' new samples added · '+result.total+' saved')
   return 'Detail'
  })
