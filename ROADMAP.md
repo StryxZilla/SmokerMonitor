@@ -34,6 +34,15 @@ This list tracks planned work. Check off an item only after its recovery or usag
 - [x] Adapt finish estimates to recent heating trends and disagreement among the GMG sensors.
 - [ ] Evaluate final target times across completed cooks and compare prediction errors by meat and cut.
 
+## Chart line visibility
+
+- [ ] Put a labeled, color-matched checkbox beside each line in the legend on live, historical and comparison charts. Allow any combination of probes, pit temperatures, setpoints and comparison cooks. Keep the existing source buttons as shortcuts.
+- [ ] Make the whole label tappable and keyboard accessible. On small screens, use a compact Lines menu with the same checkboxes.
+- [ ] Update the chart scale and hover or touch readout to reflect visible lines. If all lines are hidden, show a prompt to select a line and keep the controls accessible.
+- [ ] Keep selections through live refreshes. Hiding a line must never affect data collection, stored history, alerts, forecasts or exports.
+
+**Acceptance test** Show one food probe and one ambient probe from different devices. Wait for a refresh and verify both stay visible. Hide all lines, then restore one. Confirm readings continued for every channel throughout.
+
 ## Estimated completion history
 
 - [ ] Save each forecast when new readings or target changes trigger it, even with the dashboard closed. Store the forecast time, probe, target, predicted completion time, estimated range and algorithm version. Record when an estimate becomes unavailable and why. Preserve past predictions as originally made.
