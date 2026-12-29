@@ -40,6 +40,23 @@ This list tracks planned work. Check off an item only after its recovery or usag
 - [ ] **Probe diagnostics.** Explain why a GMG reading was excluded and show the last valid reading. Keep socket labels until physical positions are confirmed.
 - [ ] **Capture quality.** Show observed reporting intervals, last successful poll and likely missing intervals. Preview archive matches before merging them into the journal.
 
+## Design principles for different equipment
+
+Apply these guidelines as features change. Preserve existing Windows setups, saved preferences, channel labels, journal history and launch behavior. Adding equipment should be optional and should never require a new server.
+
+- **Keep brands in adapters.** Each integration handles its own authentication, discovery, polling budget, units and failure modes. The journal, charts, alerts and estimates consume common observations. Keep credentials local. A failing adapter must not block another collector.
+- **Identify the source separately from its job.** Use a stable device identifier and channel identifier for each stream. Record the measurement time, receipt time, units and quality. Let the user assign roles such as food, chamber, ambient or setpoint. A socket can hold an ambient probe today and a food probe tomorrow. Never treat a setpoint as measured heat.
+- **Remember the setup per cook.** Snapshot roles, labels and equipment when recording. Compare matching roles and allow manual mapping when mirroring a cook across devices. Preserve the original source and never silently apply a food target to an ambient probe.
+- **Show only what is available.** Build cards and controls from the configured devices and their capabilities. A probe-only setup should work without a grill panel. A configured grill that goes offline should dim with an explanation. Keep setup choices in Settings.
+- **Scale without losing data.** Collect once per device regardless of dashboard count. Deduplicate by source and measurement identity. Keep full-resolution samples for export and analysis. Limit chart queries to the visible time range and preserve peaks and gaps when reducing points for display.
+- **Keep monitoring read-only by default.** Any future physical controls require separate authorization and verified support for the model. Local targets remain independent of device commands.
+
+### Before adding another brand
+
+- [ ] Test the existing Signals and GMG layout unchanged, including old journals, backups, alerts and recovery. Map existing numeric channel IDs explicitly and verify sample counts before any migration.
+- [ ] Test a thermometer alone, two devices with a channel 1, and a simulated grill reporting only pit temperature. Confirm missing sensors and different polling intervals do not break estimates or comparisons.
+- [ ] Evaluate Traeger as a candidate only after checking supported access, model compatibility and available measurements. Use a simulated adapter first. This is not a claim of current Traeger support.
+
 ## Later — ideas to evaluate
 
 - [ ] Optional always-on hosting alongside Home Assistant, while keeping standalone Windows support.
