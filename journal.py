@@ -156,7 +156,7 @@ class Journal:
         return cid
     def detail(self,cid):
         return dict(points=[list(r) for r in self.q("select n,t,v from samples where cook=? order by t",(cid,))],
-                    events=[dict(r) for r in self.q("select * from events where cook=? order by t desc",(cid,))],
+                    events=[dict(r) for r in self.q("select rowid as eventId,* from events where cook=? order by t desc,rowid desc",(cid,))],
                     photos=[r[0] for r in self.q("select img from photos where cook=?",(cid,))])
     def state(self,t):
         rows=self.get("rows",[])
@@ -256,7 +256,17 @@ class Journal:
             self.q("update cooks set info=? where id=?",(json.dumps(data),cid))
             if b.get("photo","").startswith("data:image/jpeg;base64,"):
                 self.q("insert into photos(cook,img) values(?,?)",(cid,b["photo"]))
-        elif action=="event" and not stop:
-            self.q("insert into events values(?,?,?,?)",(cid,now,int(b["n"]),b["note"]))
+        elif action=="event":
+            n=int(b["n"])
+            note=b["note"].strip()
+            stamp=float(b.get("t",now))
+            if not start<=stamp<=(stop or now) or not note or n not in range(5): raise ValueError()
+            if "eventId" in b:
+                previous=self.q("select note from events where cook=? and rowid=?",(cid,b["eventId"])).fetchone()
+                if not previous or previous[0]=="Telemetry gap" or previous[0].startswith(("Target · ","High alert · ","Low alert · ","Smoker goal · ")):
+                    raise ValueError()
+                self.q("update events set t=?,n=?,note=? where cook=? and rowid=?",(stamp,n,note,cid,b["eventId"]))
+            else:
+                self.q("insert into events values(?,?,?,?)",(cid,stamp,n,note))
         else: raise ValueError()
         return cid

@@ -25,6 +25,12 @@ This list tracks planned work. Check off an item only after its recovery or usag
 | Import the same overlapping CSV twice | Only missing readings are inserted. Existing values and notes survive. |
 | Restart after finishing, before a photo reminder is due | The cook stays closed and the reminder appears once at the intended time. |
 
+## Journal usability
+
+- [x] Enter a local event date and time, then correct the event, channel or notes in a live or finished cook. Keep automatic records read-only.
+- [x] Label per-channel sample counts as readings saved.
+- [ ] Make adding iPhone photos easier without requiring a live connection to the PC. Support selecting several pictures and handling HEIC files.
+
 ## Next — live monitoring and access
 
 - [ ] **iPhone access during a cook.** Enable or disable a paired view from the running Windows app without restarting collection. Keep PC-only access as the default. Show who is connected and allow revocation. Review network and privacy options before implementation.

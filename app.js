@@ -178,6 +178,22 @@ function paginate(box){
  box.replaceChildren(...pages[page])
  box.insertAdjacentHTML('beforeend','<div class="pagenav">'+(page?btn('prev','‹ Prev'):'<span></span>')+'<small>'+(page+1)+' / '+pages.length+'</small>'+(page+1<pages.length?btn('next','Next ›'):'<span></span>')+'</div>')
 }
+function eventEdit(e){
+ return e.eventId==null||/^(Telemetry gap$|(Target|High alert|Low alert|Smoker goal) · )/.test(e.note)?'':btn('changeEvent'+e.eventId,'Edit','link')
+}
+function eventDialog(c,e,post){
+ const kinds=['Wrap','Sear','Rest','Smoker setting','Flip','Pull','Transport','Slice','Spritz','Note']
+ const kind=kinds.find(x=>e?.note===x||e?.note.startsWith(x+' · '))||(e?'Note':'Wrap')
+ const text=e?(e.note===kind?'':e.note.startsWith(kind+' · ')?e.note.slice(kind.length+3):e.note):''
+ const local=t=>{const d=new Date(t*1000);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}
+ const original=e?.t??c.stop??state.now
+ const options=kinds.map(x=>'<option'+(kind===x?' selected':'')+'>'+x+'</option>').join('')
+ dialog(e?'Edit event':'Add event','<label>When<input type="datetime-local" name=when required min="'+local(c.start)+'" value="'+local(original)+'"></label><div class=filters><label>Event<select name=kind>'+options+'</select></label><label>Channel<select name=n>'+['Entire cook','CH 1','CH 2','CH 3','CH 4'].map((x,n)=>'<option value='+n+(n===e?.n?' selected':'')+'>'+x+'</option>').join('')+'</select></label></div>'+input('note','Details or new setting',text),async d=>{
+  const stamp=d.when===local(original)?original:Math.max(c.start,new Date(d.when).getTime()/1000)
+  if(d.when<local(c.start)||!Number.isFinite(stamp)||stamp>(c.stop??Date.now()/1000))throw Error('Choose a time during this cook.')
+  await post({action:'event',eventId:e?.eventId,t:stamp,n:d.n,note:d.kind+(d.note.trim()?' · '+d.note.trim():'')})
+ })
+}
 function counts(){
  const totals={}
  for(const [n,t] of detail.points){
@@ -185,7 +201,7 @@ function counts(){
   if(x.last!=null&&t-x.last>(n<=4?120:60))x.gaps++
   x.last=t;x.count++
  }
- return Object.entries(totals).map(([n,x])=>sensor(+n)+' · '+x.count+(x.gaps?' · '+x.gaps+' gap'+(x.gaps===1?'':'s'):'')).join('\n')||'No samples yet'
+ return Object.entries(totals).map(([n,x])=>sensor(+n)+' · '+x.count+(x.count===1?' reading':' readings')+(x.gaps?' · '+x.gaps+' gap'+(x.gaps===1?'':'s'):'')).join('\n')||'No samples yet'
 }
 function editGoals(info,post){
  const field=(name,value,label,min='')=>'<input type=number step=any inputmode=decimal aria-label="'+label+'" name="'+name+'" placeholder="—" '+min+' value="'+esc(value??'')+'">'
@@ -231,7 +247,7 @@ function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals){
  }else{
   stage.classList.add('pages')
   const entries=[]
-  function note(label,value){
+  function note(label,value,edit=""){
    if(!value)return
    const chunks=Array.from(String(value))
    const size=Math.max(45,Math.floor((stage.clientHeight-134)/44)*Math.floor((stage.clientWidth-36)/16))
@@ -239,17 +255,18 @@ function phoneCook(live,c,i,rows,lines,hasGrill,hasSignals){
    while(chunks.length){
     let count=Math.min(chunks.length,size),newlines=0
     for(let k=0;k<count;k++)if(chunks[k]==='\n'&&++newlines>=Math.max(1,Math.floor((stage.clientHeight-120)/44))){count=k+1;break}
-    entries.push('<div class="note"><small>'+esc(label)+(part++?' · continued':'')+'</small><p class="text">'+esc(chunks.splice(0,count).join(''))+'</p></div>')
+    entries.push('<div class="note"><small>'+esc(label)+(part++?' · continued':'')+'</small>'+(part===1?edit:'')+'<p class="text">'+esc(chunks.splice(0,count).join(''))+'</p></div>')
    }
   }
   if(pane==='Log'){
-   for(const e of detail.events)note(clock(e.t)+(e.n?' · CH '+e.n:''),e.note)
+   if(!live)entries.push(btn('event','+ Event'))
+   for(const e of detail.events)note(clock(e.t)+(e.n?' · CH '+e.n:''),e.note,eventEdit(e))
   }else{
    if(!live)entries.push('<div class=actions>'+btn('merge','Merge CSV')+btn('export','Export JSON','link')+'</div>')
    const old=state.cooks.find(x=>x.id===i.mirror)
    if(old){note('Mirroring',old.info.title);note('Previous lessons',old.info.lessons)}
    note('Cook',i.title)
-   note('Samples saved',counts())
+   note('Readings saved',counts())
    if(i.smokerGoal)note('Smoker goal',i.smokerGoal+'°F')
    fields.forEach(([k,l])=>note(l,i[k]))
    Object.entries(i.targets||{}).forEach(([n,a])=>note('CH '+n,'Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°'))
@@ -371,8 +388,8 @@ function renderCook(live){
  let old=state.cooks.find(x=>x.id===i.mirror)
  if(old)view.innerHTML+=panel('Mirroring '+old.info.title,'<p class=text>'+esc([i.meat,i.equipment,i.recipe,old.info.lessons].filter(Boolean).join('\n'))+'</p>')
  }
- view.innerHTML+=chart(lines)+panel('Timeline',detail.events.map(e=>'<div class=line><small>'+clock(e.t)+(e.n?' · CH '+e.n:'')+'</small>　'+esc(e.note)+'</div>').join('')||'<p>Events will appear here.</p>')+
- panel('Cook notes','<div class=line><small>Samples saved</small><p class=text>'+esc(counts())+'</p></div>'+(i.smokerGoal?'<p>Smoker goal · '+i.smokerGoal+'°F</p>':'')+fields.map(([k,l])=>i[k]?'<div class=line><small>'+l+'</small><p class=text>'+esc(i[k])+'</p></div>':'').join('')+Object.entries(i.targets||{}).map(([n,a])=>'<p>CH '+n+' · Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°</p>').join(''))
+ view.innerHTML+=chart(lines)+panel('Timeline',detail.events.map(e=>'<div class=line><small>'+clock(e.t)+(e.n?' · CH '+e.n:'')+'</small>　'+esc(e.note)+' '+eventEdit(e)+'</div>').join('')||'<p>Events will appear here.</p>',live?'':btn('event','+ Event'))+
+ panel('Cook notes','<div class=line><small>Readings saved</small><p class=text>'+esc(counts())+'</p></div>'+(i.smokerGoal?'<p>Smoker goal · '+i.smokerGoal+'°F</p>':'')+fields.map(([k,l])=>i[k]?'<div class=line><small>'+l+'</small><p class=text>'+esc(i[k])+'</p></div>':'').join('')+Object.entries(i.targets||{}).map(([n,a])=>'<p>CH '+n+' · Target '+(a[0]??'—')+'° · High '+(a[1]??'—')+'° · Low '+(a[2]??'—')+'°</p>').join(''))
  graph(lines,detail.events.map(e=>({...e,t:e.t-c.start})))
 }
 const cuts={
@@ -497,7 +514,9 @@ function dialog(title,body,save){
 function go(name){page=0;pane='';tab=name;range=0;window.scrollTo(0,0);refresh()}
 async function photo(file){
  if(!file?.size)return ''
- const img=await createImageBitmap(file),c=document.createElement('canvas'),ratio=Math.min(1,1440/Math.max(img.width,img.height))
+ let img
+ try{img=await createImageBitmap(file)}catch{throw Error('This browser could not open the photo. Try a JPEG or PNG copy.')}
+ const c=document.createElement('canvas'),ratio=Math.min(1,1440/Math.max(img.width,img.height))
  c.width=img.width*ratio;c.height=img.height*ratio;c.getContext('2d').drawImage(img,0,0,c.width,c.height)
  return c.toDataURL('image/jpeg',.82)
 }
@@ -604,7 +623,8 @@ document.onclick=e=>{
   loadTargets(plan,state.cooks.find(c=>c.id===plan?.mirror)?.info)
  }
  if(a==='end')dialog('Finish recording?','<p>This closes the journal entry. The smoker is unaffected.</p>',async()=>{await post({});chosen=id;return 'Detail'})
- if(a==='event')dialog('Add event','<select name=kind aria-label="Event type">'+['Wrap','Sear','Rest','Smoker setting','Flip','Pull','Transport','Slice','Spritz','Note'].map(x=>'<option>'+x+'</option>').join('')+'</select><select name=n aria-label="Event channel"><option value=0>Entire cook</option>'+[1,2,3,4].map(n=>'<option value='+n+'>CH '+n+'</option>').join('')+'</select>'+input('note','Details or new setting'),async d=>{await post({n:d.n,note:d.kind+(d.note?' · '+d.note:'')})})
+ if(a==='event')return eventDialog(cook,null,post)
+ if(a.startsWith('changeEvent'))return eventDialog(cook,detail.events.find(e=>e.eventId===Number(a.slice(11))),post)
  if(a.startsWith('probe')){
  let n=+a.slice(5),r=state.rows.find(r=>r.n===n),targets={...i?.targets}
  dialog('Channel '+n,'<p>'+esc(r.status)+' · '+(r.t?date(r.t)+' '+clock(r.t):'No telemetry')+'</p><small>Native limits · '+(r.low??'—')+' / '+(r.high??'—')+' °F</small>'+(id?['Target °F','Alert at or above °F','Alert at or below °F'].map((l,j)=>input('x'+j,l,targets[n]?.[j],'number')).join('')+'<small>Visual alerts while open. Blank disables a threshold. ETA uses recent heating and measured GMG heat when available. The ±25% window is approximate.</small>':'<p>Start a cook to set alerts.</p>'),id?async d=>{targets[n]=Object.values(d).map(x=>x===''?null:+x);await post({action:'save',info:{targets}})}:null)

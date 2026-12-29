@@ -287,7 +287,7 @@ def run():
             messagebox.showinfo("PitLog","Already connected. Open "+DASHBOARD_URL)
         return
     win=tk.Tk()
-    win.title("PitLog  |  Windows  |  0.1.1")
+    win.title("PitLog  |  Windows  |  0.1.2")
     win.iconphoto(True,tk.PhotoImage(file=str(root/"192.png")))
     bg="#f6f5ef"
     win.configure(bg=bg,padx=22,pady=16)

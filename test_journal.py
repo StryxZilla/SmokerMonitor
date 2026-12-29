@@ -187,3 +187,20 @@ class Tests(unittest.TestCase):
             self.assertTrue(16<=delay<=60)
             t+=delay
         self.assertLessEqual(j.q("select count(*) from requests").fetchone()[0],2900)
+
+    def test_event_time_and_edit(self):
+        j=self.j
+        cid=j.create(self.t-300,"Cook")
+        event=dict(action="event",id=cid,n=1,note="Wrap",t=self.t-190)
+        j.change(event)
+        old=j.detail(cid)["events"][0]
+        self.assertEqual(old["t"],self.t-190)
+        j.finish(cid,self.t,self.t)
+        event.update(eventId=old["eventId"],t=self.t-100,note="Rest")
+        j.change(event)
+        self.assertEqual(j.detail(cid)["events"],[{**old,"t":self.t-100,"note":"Rest"}])
+        for t in [self.t-400,self.t+30]:
+            with self.assertRaises(ValueError): j.change(dict(event,t=t))
+        j.change(dict(event,id=cid,t=self.t-150,note="Note"))
+        other=j.create(self.t-300,"Other",self.t)
+        with self.assertRaises(ValueError): j.change(dict(event,id=other))
