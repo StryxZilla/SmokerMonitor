@@ -1,0 +1,37 @@
+# PitLog roadmap
+
+This list tracks planned work. Check off an item only after its recovery or usage test passes on Windows.
+
+## First priority — recover an interrupted cook
+
+**Today** PitLog commits readings to SQLite during the cook. An unfinished cook stays in the database and can continue on relaunch. The collector needs to be running to record. After 30 minutes without fresh telemetry, the current logic can close a cook at its last reading. Silence alone cannot tell us whether dinner is done or the PC lost power.
+
+**Goal** A crash, Windows restart, sleep or connection failure should leave one trustworthy record of the cook.
+
+- [ ] **Resume the same cook.** On launch, show the last saved reading and time even if the cloud is offline. Preserve the cook ID, start time, probe assignments, targets, benchmark, events, notes, photos and reminder settings.
+- [ ] **Handle uncertain endings.** Resume a short interruption automatically. After a long outage or ambiguous restart, offer Resume, Finish at last reading, or Start a separate cook. Buffer incoming readings while the user decides. Never silently merge two cooks or reopen a manually finished one.
+- [ ] **Explain gaps.** Mark the interruption and recovery times by channel. Distinguish a disconnected probe from a stopped collector. Backfill only genuine timestamped readings from local storage, late telemetry or an imported archive. Leave unknown intervals visibly empty.
+- [ ] **Recover safely.** Retry each device independently, respect API limits across restarts, keep one collector per journal and avoid duplicate samples, alerts and review reminders. Never change grill settings on recovery.
+- [ ] **Offer automatic restart.** Make Windows sign-in startup and restart after a crash opt-in. Honor intentional exits and show when collection is paused.
+- [ ] **Protect the journal.** Verify backups by restoring to a separate location. If the database cannot open, preserve it and offer recovery before creating a new journal.
+
+### Recovery tests
+
+| Interruption | Expected result |
+| --- | --- |
+| Force-close during a simulated write, then relaunch twice | All committed records survive. One cook resumes and no timestamp is duplicated per channel. |
+| Reboot or sleep for 45 minutes with both devices unreachable | The cook remains recoverable. The app shows the gap and asks how to handle it. |
+| Disconnect one device while the other keeps reporting | The working device keeps recording. Only affected channels show gaps. |
+| Import the same overlapping CSV twice | Only missing readings are inserted. Existing values and notes survive. |
+| Restart after finishing, before a photo reminder is due | The cook stays closed and the reminder appears once at the intended time. |
+
+## Next — live monitoring and access
+
+- [ ] **iPhone access during a cook.** Enable or disable a paired view from the running Windows app without restarting collection. Keep PC-only access as the default. Show who is connected and allow revocation. Review network and privacy options before implementation.
+- [ ] **Probe diagnostics.** Explain why a GMG reading was excluded and show the last valid reading. Keep socket labels until physical positions are confirmed.
+- [ ] **Capture quality.** Show observed reporting intervals, last successful poll and likely missing intervals. Preview archive matches before merging them into the journal.
+
+## Later — ideas to evaluate
+
+- [ ] Optional always-on hosting alongside Home Assistant, while keeping standalone Windows support.
+- [ ] Evaluate manual GMG temperature changes only after hardware verification and explicit approval. Keep device integrations read-only in the meantime.

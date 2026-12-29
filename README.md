@@ -4,6 +4,8 @@ A single-user Python 3.11+ application with SQLite and a mobile web interface. N
 
 [Download PitLog for Windows](https://github.com/StryxZilla/SmokerMonitor/releases/latest/download/PitLog.exe) · [Release notes and checksum](https://github.com/StryxZilla/SmokerMonitor/releases/latest) · [Try the interactive demo](https://stryxzilla.github.io/SmokerMonitor/)
 
+[Feature roadmap and cook recovery plan](ROADMAP.md)
+
 ## Windows quick start
 
 Save the unsigned executable in a folder of its own. No Python installation is needed. Enter your own ThermoWorks Cloud API key in the Windows app. The web demo uses simulated readings and stores edits in your browser.
