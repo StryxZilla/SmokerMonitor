@@ -22,7 +22,11 @@ def normalize(c, now):
         pass
     if c.get("probeFailed") or c.get("enabled") is False:
         row["status"]="Failed / disabled"
-    elif status in ("NORMAL","CONNECTED","OK","ACTIVE","VALID","READING","GOOD"):
+    elif status in ("NORMAL","CONNECTED","OK","ACTIVE","VALID","READING","GOOD","HIGH","LOW"):
+        # The native alarm and measurement can arrive together.
+        marker=status if status in ("HIGH","LOW") else str(c.get("value")).strip().upper()
+        if marker in ("HIGH","LOW"):
+            row.update(alarm=True,alarmStatus=marker)
         unit=str(c.get("units","")).upper().strip("° ")
         def convert(x):
             if type(x) not in (int,float) or not math.isfinite(x): return None
@@ -34,7 +38,7 @@ def normalize(c, now):
             if row["t"] is not None and 0<row["t"]<now-90:
                 row["historical"]=convert(c.get("value"))
         elif convert(c.get("value")) is None:
-            row["status"]="Invalid"
+            row["status"]=row["alarmStatus"]+" · no reading" if row.get("alarmStatus") else "Invalid"
         else:
             row.update(v=convert(c["value"]),status="Live")
     return row

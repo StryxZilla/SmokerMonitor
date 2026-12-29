@@ -468,7 +468,7 @@ async function refresh(){
  $('#mode').textContent=s.mode==='demo'?'Demo data':'Live mode'
  $('#backup').textContent=tab==='Settings'&&s.backup?'Daily snapshot · '+s.backup:''
  let active=s.cooks.find(c=>!c.stop)
- $('aside').textContent=[s.error,...s.rows.filter(r=>r.v!=null&&(r.alarm||active?.info.targets?.[r.n]?.some((x,i)=>x!=null&&(i===1?r.v>=x:i===2&&r.v<=x)))).map(r=>'CH '+r.n+' alert · '+r.v+'°F')].filter(Boolean).join(' · ')
+ $('aside').textContent=[s.error,...s.rows.filter(r=>r.v!=null&&(r.alarm||active?.info.targets?.[r.n]?.some((x,i)=>x!=null&&(i===1?r.v>=x:i===2&&r.v<=x)))).map(r=>'CH '+r.n+' '+(r.alarmStatus||'alert')+' · '+r.v+'°F')].filter(Boolean).join(' · ')
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab||(['Gallery','Detail'].includes(tab)&&b.dataset.tab==='Journal')))
  if(tab==='Settings'){
  cook=active
@@ -561,7 +561,7 @@ document.onclick=e=>{
  }
  if(a.startsWith('inspect')){
   const r=state.rows.find(x=>x.n===+a.slice(7))
-  return dialog('Channel '+r.n,card(r)+'<p>'+esc(r.status)+' · '+(r.t?clock(r.t):'No reading')+'</p><small>'+(measuredHeat(state.grill,state.now)?'GMG spread means the sensors differ by over 35°F. Estimates account for recent heating and measured chamber temperatures.':'Estimates use the recent Signals heating rate.')+' Keep native alarms enabled.</small>')
+  return dialog('Channel '+r.n,card(r)+'<p>'+esc(r.alarmStatus&&r.v!=null?r.status+' · '+r.alarmStatus:r.status)+' · '+(r.t?clock(r.t):'No reading')+'</p><small>'+(measuredHeat(state.grill,state.now)?'GMG spread means the sensors differ by over 35°F. Estimates account for recent heating and measured chamber temperatures.':'Estimates use the recent Signals heating rate.')+' Keep native alarms enabled.</small>')
  }
  if(a==='menu')return dialog('Cook options','<div class="menu">'+btn('goals','Targets & alerts')+btn('apply','Pick cook')+btn('coverage','Saved readings')+btn('edit','Edit cook details')+btn('end','Finish cook','finish')+'</div>')
  if(b.closest('.menu'))modal.close()
@@ -638,7 +638,7 @@ document.onclick=e=>{
  if(a.startsWith('changeEvent'))return eventDialog(cook,detail.events.find(e=>e.eventId===Number(a.slice(11))),post)
  if(a.startsWith('probe')){
  let n=+a.slice(5),r=state.rows.find(r=>r.n===n),targets={...i?.targets}
- dialog('Channel '+n,'<p>'+esc(r.status)+' · '+(r.t?date(r.t)+' '+clock(r.t):'No telemetry')+'</p><small>Native limits · '+(r.low??'—')+' / '+(r.high??'—')+' °F</small>'+(id?['Target °F','Alert at or above °F','Alert at or below °F'].map((l,j)=>input('x'+j,l,targets[n]?.[j],'number')).join('')+'<small>Visual alerts while open. Blank disables a threshold. ETA uses recent heating and measured GMG heat when available. The range widens when heating rates or sensors disagree.</small>':'<p>Start a cook to set alerts.</p>'),id?async d=>{targets[n]=Object.values(d).map(x=>x===''?null:+x);await post({action:'save',info:{targets}})}:null)
+ dialog('Channel '+n,'<p>'+esc(r.alarmStatus&&r.v!=null?r.status+' · '+r.alarmStatus:r.status)+' · '+(r.t?date(r.t)+' '+clock(r.t):'No telemetry')+'</p><small>Native limits · '+(r.low??'—')+' / '+(r.high??'—')+' °F</small>'+(id?['Target °F','Alert at or above °F','Alert at or below °F'].map((l,j)=>input('x'+j,l,targets[n]?.[j],'number')).join('')+'<small>Visual alerts while open. Blank disables a threshold. ETA uses recent heating and measured GMG heat when available. The range widens when heating rates or sensors disagree.</small>':'<p>Start a cook to set alerts.</p>'),id?async d=>{targets[n]=Object.values(d).map(x=>x===''?null:+x);await post({action:'save',info:{targets}})}:null)
  }
  if(a==='merge')dialog('Fill gaps from CSV','<p>'+esc(i.title)+'</p><small>Choose only this cook. Include a header, ISO timestamps with UTC offset and 1–4 °F columns in channel order. Existing readings win. The cook expands to include the file.</small><input name=file required type=file accept=".csv">',async d=>{
   let result

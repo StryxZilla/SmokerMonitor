@@ -19,6 +19,37 @@ class Tests(unittest.TestCase):
         for args in [dict(status="NO PROBE"),dict(probeFailed=True),dict(enabled=False),dict(value=None),dict(lastTelemetrySaved=self.t-91),dict(status="unexpected")]:
             self.assertIsNone(self.row(**args)["v"])
         self.assertEqual(self.row(units="C",value=10)["v"],50)
+    def test_native_alarm_keeps_measurements(self):
+        cid=self.j.create(self.t-120,"Alarm test")
+        for status in ("HIGH","LOW"):
+            row=self.row(status=status.lower(),units="C",value=60,alarming=False,alarmHigh=59)
+            self.assertEqual(row["v"],140)
+            self.assertTrue(row["alarm"])
+            self.assertEqual(row["alarmStatus"],status)
+            self.assertEqual(row["high"],138.2)
+            self.j.ingest([row],self.t)
+            self.j.ingest([row],self.t)
+            self.t+=16
+        self.assertEqual([p[2] for p in self.j.detail(cid)["points"]],[140,140])
+
+    def test_alarm_without_usable_measurement(self):
+        cid=self.j.create(self.t-120,"Alarm test")
+        for value in ("HIGH","LOW"):
+            self.assertEqual(self.row(value=value)["status"],value+" · no reading")
+        for value in (None,"HIGH","LOW",float("nan")):
+            row=self.row(status="HIGH",value=value,alarmHigh=135)
+            self.assertIsNone(row["v"])
+            self.assertIn("no reading",row["status"])
+            self.j.ingest([row],self.t)
+        self.assertEqual(self.j.detail(cid)["points"],[])
+        for flags in (dict(enabled=False),dict(probeFailed=True),dict(units="unknown")):
+            self.assertIsNone(self.row(status="LOW",**flags)["v"])
+        late=self.row(status="HIGH",lastTelemetrySaved=self.t-100)
+        self.assertIsNone(late["v"])
+        self.assertEqual(late["status"],"Stale")
+        self.j.ingest([late],self.t)
+        self.assertEqual(self.j.detail(cid)["points"],[[1,self.t-100,85]])
+
     def test_cloud(self):
         with patch.object(Signals,"fetch",return_value={"devices":[{"model":"Signals","channels":[dict(number=1,status="NORMAL",value=123,units="F",lastTelemetrySaved=self.t)]}]}) as call:
             self.assertEqual(Signals("test").read()[0]["v"],123)
