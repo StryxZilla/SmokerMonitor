@@ -29,7 +29,7 @@ This list tracks planned work. Check off an item only after its recovery or usag
 
 - [x] Enter a local event date and time, then correct the event, channel or notes in a live or finished cook. Keep automatic records read-only.
 - [x] Label per-channel sample counts as readings saved.
-- [ ] Make adding iPhone photos easier without requiring a live connection to the PC. Support selecting several pictures and handling HEIC files.
+- [ ] Make adding iPhone photos easier without requiring a live connection to the PC. Support HEIC files.
 - [x] Inspect recorded temperatures with a floating chart readout on hover or touch.
 - [x] Adapt finish estimates to recent heating trends and disagreement among the GMG sensors.
 - [ ] Evaluate final target times across completed cooks and compare prediction errors by meat and cut.
@@ -113,6 +113,8 @@ Apply these guidelines as features change. Preserve existing Windows setups, sav
 - [ ] Evaluate Traeger as a candidate only after checking supported access, model compatibility and available measurements. Use a simulated adapter first. This is not a claim of current Traeger support.
 
 ## Later — ideas to evaluate
+
+- [ ] **Multiple photo uploads (low priority).** Select several photos at once on desktop or mobile and add them to one cook in a single action. Support the gallery, cook details and post-cook review. Show progress and let users retry failed photos without duplicating successful uploads.
 
 - [ ] **Outdoor temperature by ZIP code (low priority).** Offer an optional ZIP or postal code in Settings. Confirm the matched location and cache its approximate coordinates locally. Explain what gets sent to the weather provider. Evaluate [Open-Meteo geocoding](https://open-meteo.com/en/docs/geocoding-api) and [weather data](https://open-meteo.com/en/docs) under its [free noncommercial terms](https://open-meteo.com/en/pricing). During cooks, save timestamped outdoor air temperature estimates with source and units, roughly every 15 minutes. Keep outdoor weather distinct from smoker ambient probes. Offer a chart toggle and cook summary for comparisons. Skip unavailable weather without interrupting collection or filling gaps with invented readings.
 
