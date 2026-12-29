@@ -40,6 +40,26 @@ This list tracks planned work. Check off an item only after its recovery or usag
 - [ ] **Probe diagnostics.** Explain why a GMG reading was excluded and show the last valid reading. Keep socket labels until physical positions are confirmed.
 - [ ] **Capture quality.** Show observed reporting intervals, last successful poll and likely missing intervals. Preview archive matches before merging them into the journal.
 
+## Platform independence and home network access
+
+**Product goal** Install PitLog once on a computer at home. Start a cook on a PC, check the same live chart from a phone and add photos from a tablet. Everyone uses the same journal. Closing a browser should never stop collection.
+
+### First milestone — simple local use
+
+- [ ] Keep a single collector and journal on the host. Separate the collector and web interface from platform-specific launchers, startup behavior, file locations and credential storage. Keep the standalone Windows experience working. Validate portable packaging for Linux and macOS before claiming support.
+- [ ] Provide one responsive browser interface for iOS, Android, Windows, macOS and Linux. Support touch and mouse. Offer home-screen installation where supported, with ordinary browser access as the baseline.
+- [ ] Add an optional **Home network** setting. Pair from a QR code or a short local address with host approval. Make the connection status, paired devices and revoke button easy to find. Explain any network permissions before changing them. Keep existing PC-only installations private until enabled.
+- [ ] Support joining during a cook without restarting the collector. Share live readings, events, photos and edits across screens. Detect conflicting edits and prevent duplicate actions on reconnect. Keep device credentials on the host.
+- [ ] Keep local features usable during an internet outage without requiring a PitLog account. Show stale data for cloud-dependent devices. Continue collecting from reachable local devices. Distinguish lost internet from a lost connection to the host.
+
+**Acceptance test** Start a cook on Windows, pair a phone on home Wi-Fi, add a photo, close both browsers and reopen from another computer. Verify one continuous cook, one copy of the photo and no extra polling. Repeat with the internet disconnected, then restore it and verify recovery. Test on real iPhone and Android devices.
+
+### Later milestone — optional access away from home
+
+- [ ] Offer authenticated, encrypted remote access as a separate opt-in. Favor an outbound connection from the home host without public inbound ports. Keep the journal local by default. Explain what any intermediary can see and how to disable access.
+- [ ] Start with remote viewing. Evaluate remote editing separately. Remote access never grants permission to operate cooking equipment.
+- [ ] Verify that disabling remote access or losing the remote service leaves home-network access and collection working. Review privacy, costs and setup effort before choosing a provider.
+
 ## Design principles for different equipment
 
 Apply these guidelines as features change. Preserve existing Windows setups, saved preferences, channel labels, journal history and launch behavior. Adding equipment should be optional and should never require a new server.
