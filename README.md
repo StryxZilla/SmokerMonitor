@@ -1,5 +1,16 @@
 # PitLog • personal smoker journal
 
+## Testing the 0.2.0 source build
+
+The existing release download may be older. Keep a private backup of the whole data folder with PitLog closed before upgrading. Use one collector per journal.
+
+* After a collector gap of 30 minutes or more, review the interrupted cook before combining incoming readings. Resume it, finish at the last saved reading or separate the new cook. Regular polls showing disconnected probes can still end a cook automatically. Missing temperatures cannot be reconstructed from a current value. Use a timestamped archive for backfill.
+* Windows sign-in startup is optional. When enabled, the packaged launcher can retry a crashed collector up to three times. Closing PitLog normally stops collection. Keep the PC awake.
+* Open **Lines** to choose traces and an optional ETA probe. Right-click or long-press the chart to log an event at that time. Forecast history begins with new recordings. Placement labels describe the current cook. The two GMG ambient sockets remain numbered until identified.
+* After finishing, keep the dashboard open or return when the review is due. Select multiple pictures in one batch. For local Python photo support install `python -m pip install pillow-heif==1.9.0`. The Windows build includes HEIC support. The public demo uses browser-supported images and simulated data.
+* Outdoor temperature is off by default. A host-side lookup sends the submitted postal code to [Open-Meteo](https://open-meteo.com/). Selecting a location sends rounded coordinates during cooks for a modeled outdoor temperature about every 15 minutes. See [usage terms](https://open-meteo.com/en/pricing) for non-commercial access. Weather failures leave the smoker collector running.
+
+
 A single-user Python 3.11+ application with SQLite and a mobile web interface. No required pip dependencies for demo or Signals. All device operations are read-only. Keep native alarms on and verify temperatures independently. No grill control, remote notifications or safety decisions.
 
 [Download PitLog for Windows](https://github.com/StryxZilla/SmokerMonitor/releases/latest/download/PitLog.exe) · [Release notes and checksum](https://github.com/StryxZilla/SmokerMonitor/releases/latest) · [Try the interactive demo](https://stryxzilla.github.io/SmokerMonitor/)
@@ -14,7 +25,7 @@ Double-click **PitLog.exe** in a writable folder. The dashboard opens in your de
 
 From source use Start-Live.cmd. To build a portable executable on Windows with Python 3.12 and Tk, run the following in a clean virtual environment from this folder.
 
-    python -m pip install pyinstaller==6.22.3 segno==1.6.6 gmg-local==0.3.1
+    python -m pip install pyinstaller==6.22.3 segno==1.6.6 gmg-local==0.3.1 pillow-heif==1.9.0
     python build_windows.py
     .\PitLog.exe --self-test
 
@@ -78,11 +89,11 @@ GMG availability is checked independently. Off, unreachable or stale readings di
 
 ## Windows source launcher and optional phone test
 
-Use **Start-Live.cmd** on the host PC. Close any running demo on port 8787 first. The launcher needs Python 3.11+ with Tk and installs segno 1.6.6 and gmg-local 0.3.1 into the ignored data/vendor folder on first use. The desktop window is the only place to enter the ThermoWorks key. Remember on this PC is enabled by default in the Windows launcher. Windows DPAPI encrypts the key for your current Windows account in data/thermoworks.dpapi. Start-Live.cmd reconnects with the saved key or opens an already running dashboard. Use Manage-Key.cmd to replace or forget it. Forgetting leaves the running collector connected until closed. Do not copy this file to the Dell. Configure the key separately there. Uncheck Remember on this PC before connecting for a session-only test. Avoid saving it in files or browser storage.
+Use **Start-Live.cmd** on the host PC. Close any running demo on port 8787 first. The launcher needs Python 3.11+ with Tk and installs segno 1.6.6, gmg-local 0.3.1 and pillow-heif 1.9.0 into the ignored data/vendor folder on first use. The desktop window is the only place to enter the ThermoWorks key. Remember on this PC is enabled by default in the Windows launcher. Windows DPAPI encrypts the key for your current Windows account in data/thermoworks.dpapi. Start-Live.cmd reconnects with the saved key or opens an already running dashboard. Use Manage-Key.cmd to replace or forget it. Forgetting leaves the running collector connected until closed. Do not copy this file to the Dell. Configure the key separately there. Uncheck Remember on this PC before connecting for a session-only test. Avoid saving it in files or browser storage.
 
 1. Power up Signals, connect a probe and check that it is transmitting. Confirm that your account allows the polling budget above. Select Connect Signals and wait for the account check plus the 22-second delay before the device request.
 2. Open the PC dashboard. Confirm the channel numbers, current temperatures, freshness and unplugged states against Signals. The GMG need not be running. Use an unplugged probe test before relying on the journal.
-3. For the optional phone test only, launch with the --phone flag. Phone access starts when you select Show iPhone pairing code. Use only on a trusted home Wi-Fi network. This test uses **unencrypted HTTP** and a per-run one-time link to pair one browser. A paired browser can read and edit the entire live journal. Keep the code private. No port forwarding, remote access, Tailscale or public hosting is required. The listener binds the chosen private IPv4 address on TCP 8788 and permits only the same /24 segment. Pair in Safari and leave the host awake. Generating a new code invalidates the previous browser. Closing the app stops both listeners. For permanent deployment use authenticated HTTPS.
+3. Choose **Home network** in the running Windows collector to pair a phone. Stop sharing revokes access. PitLog makes no firewall changes. Use only on a trusted home Wi-Fi network. This test uses **unencrypted HTTP** and a per-run one-time link to pair one browser. A paired browser can read and edit the entire live journal. Keep the code private. No port forwarding, remote access, Tailscale or public hosting is required. The listener binds the chosen private IPv4 address on TCP 8788 and permits only the same /24 segment. Pair in Safari and leave the host awake. Generating a new code invalidates the previous browser. Closing the app stops both listeners. For permanent deployment use authenticated HTTPS.
 4. If Safari cannot reach the PC, check that both devices are on the same non-guest network, have matching first three IPv4 components, and the PC address shown is its Wi-Fi adapter. A Windows firewall prompt may require allowing Python on the private home network. Never disable the firewall. An administrator can restrict inbound access to the specific Python executable, TCP 8788, the private Wi-Fi interface and the iPhone's private IP. An unpaired visit to the displayed address with http:// should return a pairing message. A timeout before that message points to routing or firewall restrictions.
 5. To move to another host, stop the desktop collector, back up live.db and its matching sidecars together, and verify an offline restore. Keep only one collector running against the account.
 

@@ -13,9 +13,10 @@ def decode(status,t):
         v=status.get(key)
         # Open circuits can differ between sockets. Suppress suspect high probes.
         maximum=525 if n in (6,7) else 650
+        reason="No reading" if v is None else "Outside supported range"
         if type(v) not in (int,float) or not 0<v<=maximum:
             v=None
-        rows.append(dict(n=n,label=label,t=t,v=v,status="Live" if v else "Unavailable"))
+        rows.append(dict(n=n,label=label,t=t,v=v,status="Live" if v else "Unavailable",reason=None if v else reason))
     return rows
 
 class LocalGrill:

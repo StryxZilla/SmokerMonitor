@@ -36,6 +36,8 @@ class Pairing:
         self.reset()
     def reset(self):
         with self.guard:
+            self.expires = time.time()+180
+            self.peer = ""
             self.token = secrets.token_urlsafe(24)
             self.session = secrets.token_urlsafe(32)
             self.paired = False
@@ -72,15 +74,16 @@ class Phone(Handler):
         except Exception: return False
         value = cookies.get("ember")
         p = self.server.pair
-        return bool(p.paired and value and value.value.isascii() and secrets.compare_digest(value.value,p.session))
+        return bool(p.paired and p.peer==self.client_address[0] and value and value.value.isascii() and secrets.compare_digest(value.value,p.session))
     def do_GET(self):
         p = self.server.pair
         if not self.valid_peer(): return self.send({},code=403)
         self.report("Browser reached PitLog. Scan the current QR code.")
         if self.path.startswith("/join/"):
             with p.guard:
-                if not p.paired and secrets.compare_digest(self.path,"/join/"+p.token):
+                if time.time()<=p.expires and not p.paired and secrets.compare_digest(self.path,"/join/"+p.token):
                     p.paired = True
+                    p.peer= self.client_address[0]
                     self.report("Pairing link opened. Waiting for Safari to return the cookie.")
                     self.send_response(303)
                     self.send_header("Set-Cookie","ember="+p.session+"; Path=/; HttpOnly; SameSite=Lax")
@@ -120,16 +123,9 @@ def start_live(key,events):
         with lock, app.j.db:
             app.j.ingest(rows,time.time())
             app.j.set("error",None)
-            app.j.set("grill",dict(rows=[],status="Connecting",t=time.time()))
+
         app.source=source
         threading.Thread(target=poll,daemon=True).start()
-        try:
-            from gmg_local import discover
-            grill=LocalGrill(discover,app.os.getenv("GMG_IP") or None)
-            threading.Thread(target=poll_grill,args=(grill,),daemon=True).start()
-        except ImportError:
-            with lock, app.j.db:
-                app.j.set("grill",dict(rows=[],status="Adapter not installed",t=time.time()))
         events.put(("ready","Running"))
     except HTTPError as exc:
         if exc.code==429:
@@ -287,7 +283,7 @@ def run():
             messagebox.showinfo("PitLog","Already connected. Open "+DASHBOARD_URL)
         return
     win=tk.Tk()
-    win.title("PitLog  |  Windows  |  0.1.5")
+    win.title("PitLog  |  Windows  |  0.2.0")
     win.iconphoto(True,tk.PhotoImage(file=str(root/"192.png")))
     bg="#f6f5ef"
     win.configure(bg=bg,padx=22,pady=16)
@@ -303,10 +299,32 @@ def run():
         messagebox.showerror("PitLog","Port 8787 is busy. Close any existing PitLog server before launching Live.")
         win.destroy()
         return
-    app.j=Journal(app.folder/"live.db")
+    try:
+        app.j=Journal(app.folder/"live.db")
+        with app.j.db:
+            if app.j.q("pragma quick_check").fetchone()[0]!="ok": raise app.sqlite3.DatabaseError()
+            app.j.check_interruption(time.time(),True)
+            app.j.set("grill",dict(rows=[],status="Connecting",t=time.time()))
+    except app.sqlite3.DatabaseError:
+        messagebox.showerror("Journal unavailable","PitLog could not verify the journal. Keep the original files. Open a copy of a dated backup in a separate folder before restoring.")
+        local.server_close()
+        win.destroy()
+        return
+    app.source=None
+    threading.Thread(target=local.serve_forever,daemon=True).start()
+    threading.Thread(target=app.extras.weather_worker,args=(app.j,lock),daemon=True).start()
+    def start_grill():
+        try:
+            from gmg_local import discover
+            grill=LocalGrill(discover,app.os.getenv("GMG_IP") or None)
+            threading.Thread(target=poll_grill,args=(grill,),daemon=True).start()
+        except ImportError:
+            with lock, app.j.db:
+                app.j.set("grill",dict(rows=[],status="Adapter not installed",t=time.time()))
+    start_grill()
     events=queue.Queue()
-    phone_mode="--phone" in sys.argv
-    hosts=addresses() if phone_mode else []
+    retry_at=0
+    auto_open=False
     def label(text,size=11):
         w=tk.Label(win,text=text,bg=bg,fg="#192920",font=("Segoe UI",size),wraplength=490,justify="left")
         w.pack(anchor="w",pady=3)
@@ -373,41 +391,80 @@ def run():
                 dashboard.config(text="Copied. Paste in your browser.")
             dashboard.config(command=copy_address)
     dashboard=button("Open PC dashboard",launch_dashboard)
-    dashboard.config(state="disabled")
-    if phone_mode: label("Pair one iPhone on trusted home Wi-Fi. HTTP traffic is unencrypted. Never enter a key on the phone.")
-    pair=None
-    if hosts:
-        import segno
+    pair=server=None
+    def network():
+        nonlocal pair,server
+        if pair:
+            pair.reset()
+            server.shutdown()
+            server.server_close()
+            pair=server=None
+            phone.config(text="Home access off")
+            sharing.config(text="Home network…")
+            code.config(image="")
+            return
+        try: hosts=addresses()
+        except OSError: hosts=[]
+        if not hosts:
+            messagebox.showinfo("PitLog","No home IPv4 address found.")
+            return
+        w=tk.Toplevel(win)
+        w.title("Home network")
+        w.grab_set()
         addr=tk.StringVar(value=hosts[0])
-        if len(hosts)>1: tk.OptionMenu(win,addr,*hosts).pack()
-        def pair_phone():
-            nonlocal pair
-            if pair is None:
-                try: server=ThreadingHTTPServer((addr.get(),PORT),Phone)
-                except OSError:
-                    phone.config(text="Can't bind this address. Check Wi-Fi or close another test.")
-                    return
-                pair=server.pair=Pairing(addr.get())
-                threading.Thread(target=server.serve_forever,daemon=True).start()
-            else: pair.reset()
-            pair.ready=bool(app.source)
+        tk.Label(w,wraplength=360,justify="left",padx=14,pady=14,text="Use only on trusted Wi-Fi. HTTP is unencrypted. Whoever scans the code can view and edit this journal. The code expires in 3 minutes. PitLog will not change firewall rules.").pack()
+        tk.OptionMenu(w,addr,*hosts).pack()
+        def enable():
+            nonlocal pair,server
+            import segno
+            try: server=ThreadingHTTPServer((addr.get(),PORT),Phone)
+            except OSError:
+                messagebox.showerror("PitLog","Cannot use that address. Check Wi-Fi or choose another adapter.")
+                return
+            pair=server.pair=Pairing(addr.get())
+            pair.ready=True
             out=io.BytesIO()
-            segno.make_qr(pair.url,error="m").save(out,kind="png",scale=5,border=4)
+            segno.make_qr(pair.url,error="m").save(out,kind="png",scale=4,border=4)
             code.image=tk.PhotoImage(data=out.getvalue())
             code.config(image=code.image)
-            pair_button.config(text="New QR code (disconnect previous phone)")
-        pair_button=button("Show iPhone pairing code",pair_phone)
+            sharing.config(text="Stop sharing and revoke access")
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            w.destroy()
+        tk.Button(w,text="Enable and show QR",command=enable).pack(pady=10)
+    sharing=button("Home network…",network)
+    phone=label("Home access off",10)
     code=tk.Label(win,bg=bg)
-    if phone_mode: code.pack()
-    phone=label("Phone access is off." if hosts else "No home IPv4 address detected. Check Wi-Fi and restart.")
-    if not phone_mode: phone.pack_forget()
-    label("Keep this PC awake and this window open to record cooks.",10)
-    app.source=None
+    code.pack()
+    label("Leave this window open to record. The journal works offline.",10)
+    import push
+    push.attach(win,app.j,lock,button)
+    if getattr(sys,"frozen",False):
+        import winreg
+        run_key=r"Software\Microsoft\Windows\CurrentVersion\Run"
+        def startup():
+            try:
+                with winreg.CreateKey(winreg.HKEY_CURRENT_USER,run_key) as handle:
+                    if enabled.get():
+                        winreg.SetValueEx(handle,"PitLog",0,winreg.REG_SZ,'"'+sys.executable+'" --watch')
+                    else:
+                        try: winreg.DeleteValue(handle,"PitLog")
+                        except FileNotFoundError: pass
+                with lock,app.j.db: app.j.set("startup",enabled.get())
+            except OSError:
+                enabled.set(not enabled.get())
+                messagebox.showerror("PitLog","Windows could not change startup.")
+        enabled=tk.BooleanVar(value=app.j.get("startup",False))
+        tk.Checkbutton(win,text="Start at Windows sign-in and restart on crash",variable=enabled,command=startup,bg=bg).pack(anchor="w")
     def tick():
+        nonlocal retry_at,auto_open
         while not events.empty():
             kind,text=events.get_nowait()
             status.config(text=text)
             if kind=="error":
+                if vault.KEY_FILE.exists() and not any(x in text for x in ("401","403")):
+                    retry_at=time.time()+65
+                    status.config(text=text+" Retrying in a minute.")
+                with lock,app.j.db: app.j.set("error",text)
                 saved_status.config(text="Saved key retained." if vault.KEY_FILE.exists() else "")
                 key.config(state="normal")
                 paste_button.config(state="normal")
@@ -422,22 +479,27 @@ def run():
                         saved_status.config(text="Live, but Windows could not save the key.")
                 elif vault.KEY_FILE.exists():
                     remove_key()
-                threading.Thread(target=local.serve_forever,daemon=True).start()
+                retry_at=0
                 if pair: pair.ready=True
                 dashboard.config(state="normal")
                 for widget in (intro,check,remove_button,key_row,connect_button): widget.pack_forget()
-                import push
-                push.attach(win,app.j,lock,button)
-                win.after(100,launch_dashboard)
-        if dashboard["state"]=="normal":
+                if not auto_open:
+                    win.after(100,launch_dashboard)
+                    auto_open=True
+        if retry_at and time.time()>=retry_at and connect_button["state"]=="normal":
+            retry_at=0
+            if vault.KEY_FILE.exists(): connect()
+        if app.source and connect_button.winfo_manager()=="":
             with lock: s=app.j.state(time.time())
             status.config(text=(s["error"] or str(sum(r["v"] is not None for r in s["rows"]))+" fresh Signals channels")+"   /   GMG: "+s["grill"]["status"])
         if pair:
             if pair.last:
-                phone.config(text="Paired · last request "+str(int(time.time()-pair.last))+" seconds ago")
+                phone.config(text="Paired "+pair.peer+" · last request "+str(int(time.time()-pair.last))+" seconds ago")
                 code.config(image="")
             else:
-                phone.config(text=pair.progress or "Waiting for Safari at "+pair.host+" · scan with Camera")
+                if time.time()>pair.expires and not pair.paired:
+                    network()
+                else: phone.config(text=pair.progress or "Waiting for Safari at "+pair.host+" · scan with Camera")
         win.after(1000,tick)
     tick()
     try:
@@ -446,6 +508,8 @@ def run():
         saved=None
         saved_status.config(text="Cannot unlock the saved key. Paste it once to replace it.")
     if saved:
+        auto_open=True
+        win.after(100,launch_dashboard)
         saved_status.config(text="Connecting with saved key…")
         connect(saved)
         del saved
@@ -454,7 +518,12 @@ def run():
 if __name__=="__main__":
     if "--self-test" in sys.argv:
         import tkinter as tk
-        import gmg_local, push, ssl
+        import gmg_local, push, ssl, pillow_heif, extras
+        from PIL import Image
+        pillow_heif.register_heif_opener()
+        sample=io.BytesIO()
+        Image.new("RGB",(32,32),"red").save(sample,"HEIF")
+        assert extras.photo(sample.getvalue())["photo"].startswith("data:image/jpeg;")
         ssl.create_default_context()
         win=tk.Tk()
         win.withdraw()
@@ -488,4 +557,11 @@ if __name__=="__main__":
         finally:
             app.j.db.close()
     elif "--manage-key" in sys.argv: manage_key()
+    elif getattr(sys,"frozen",False) and "--watch" in sys.argv:
+        import subprocess
+        env=dict(os.environ,PYINSTALLER_RESET_ENVIRONMENT="1")
+        for delay in (3,10,30,60):
+            result=subprocess.run([sys.executable,"--collector"],env=env)
+            if not result.returncode: break
+            time.sleep(delay)
     else: run()

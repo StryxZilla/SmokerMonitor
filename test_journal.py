@@ -90,6 +90,7 @@ class Tests(unittest.TestCase):
         cid=j.active()["id"]
         self.assertEqual(len(j.detail(cid)["points"]),3)
         self.assertIsNone(j.state(self.t+91)["rows"][0]["v"])
+        for offset in range(60,1801,60): j.ingest([],self.t+offset)
         j.ingest([],self.t+1801)
         self.assertFalse(j.active())
         self.assertEqual(len(j.detail(cid)["events"]),1)
@@ -245,7 +246,7 @@ class Tests(unittest.TestCase):
         due=pending()
         self.assertEqual(due,self.t+1800)
         for i in range(4):
-            j.change(dict(action="save",id=cid,info={},photo="data:image/jpeg;base64,AA=="))
+            j.change(dict(action="save",id=cid,info={},photo=f"data:image/jpeg;base64,A{i}=="))
             self.assertEqual(pending(),due)
         j.change(dict(action="save",id=cid,info={"title":"New title","notes":"","rating":""}))
         self.assertEqual(pending(),due)

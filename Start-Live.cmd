@@ -8,6 +8,6 @@ if not errorlevel 1 (
 )
 set "PYTHON=%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe"
 if not exist "%PYTHON%" set "PYTHON=python"
-if not exist "data\vendor\segno" "%PYTHON%" -m pip install --target data/vendor segno==1.6.6 gmg-local==0.3.1
+if not exist "data\vendor\pillow_heif" "%PYTHON%" -m pip install --upgrade --target data/vendor segno==1.6.6 gmg-local==0.3.1 pillow-heif==1.9.0
 "%PYTHON%" home.py
 if errorlevel 1 pause

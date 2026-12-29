@@ -17,7 +17,12 @@ class Journal:
         create table if not exists photos(id integer primary key,cook int,img text);
         create table if not exists requests(t real);
         create table if not exists settings(k text primary key,v text);
-        pragma user_version=1;
+        create table if not exists predictions(cook integer,n integer,t real,target real,eta real,early real,late real,reason text,version text,primary key(cook,n,t));
+        create table if not exists picture_times(photo integer primary key,t real);
+        create table if not exists outdoor(cook integer,t real,v real,source text,primary key(cook,t));
+        create table if not exists moves(cook integer,n integer,t real,setup text);
+        create index if not exists photo_cooks on photos(cook);
+        pragma user_version=2;
         """)
     def get(self,k,fallback=None):
         r=self.q("select v from settings where k=?",(k,)).fetchone()
@@ -51,20 +56,81 @@ class Journal:
         return self.q("select * from cooks where stop is null").fetchone()
     def create(self,t,title,stop=None,**info):
         return self.q("insert into cooks(start,stop,info) values(?,?,?)",(t,stop,json.dumps(dict(title=title,**info)))).lastrowid
+    def check_interruption(self,t,launch=False):
+        """Hold new observations separately until long interruptions are resolved."""
+        row=self.active()
+        if not row or self.get("recovery"): return
+        cid=row["id"]
+        last=self.q("select max(t) from samples where cook=? and n!=8",(cid,)).fetchone()[0] or row["start"]
+        if t-max(last,self.get("resumed",0))>=1800:
+            self.set("recovery",dict(id=cid,last=last,detected=t))
+        elif launch and t-last>120:
+            self.q("insert into events values(?,?,0,'Collector restarted')",(cid,t))
+
+    def recover(self,b,now):
+        pending=self.get("recovery")
+        if not pending or pending["id"]!=b["id"] or b["choice"] not in ("resume","finish","split"): raise ValueError()
+        cid=pending["id"]
+        dest=cid
+        if b["choice"]=="resume":
+            self.q("insert into events values(?,?,0,'Recording resumed after interruption')",(cid,now))
+        else:
+            self.finish(cid,pending["last"],now)
+            if b["choice"]=="split":
+                start=self.q("select min(t) from samples where cook=?",(-cid,)).fetchone()[0] or now
+                dest=self.create(start,"New cook")
+            else:
+                dest=None
+                self.set("pause",now+1800)
+        self.q("update samples set cook=? where cook=?",(dest,-cid))
+        self.set("gap",False)
+        self.set("recovery",None)
+        self.set("resumed",now)
+        self.set("heartbeat",now)
+        return dest or cid
+
+    def capture(self,t):
+        from alerts import add_forecasts
+        active=self.active()
+        if not active or self.get("recovery"): return
+        info=json.loads(active["info"])
+        rows=self.get("rows",[])
+        add_forecasts(self,rows,t,self.get("grill"))
+        for r in rows:
+            n=r["n"]
+            target=info.get("targets",{}).get(str(n),[None])[0]
+            f=r.get("forecast",{})
+            previous=self.q("select target,reason from predictions where cook=? and n=? order by t desc limit 1",(active["id"],n)).fetchone()
+            if not target or f.get("reason")=="Below target":
+                if previous and previous[0] is not None:
+                    self.q("insert or ignore into predictions values(?,?,?,null,null,null,null,?,?)",(active["id"],n,t,"Target off","trend-1"))
+                continue
+            reason="Reached" if r["v"] is not None and r["v"]>=target and t-(r.get("t") or 0)<=90 else f.get("reason")
+            if not reason and "minutes" not in f: reason="Unavailable"
+            def stamp(key):
+                return r["t"]+60*f[key] if key in f else None
+            self.q("insert or ignore into predictions values(?,?,?,?,?,?,?,?,?)",
+                   (active["id"],n,t,target,stamp("minutes"),stamp("early"),stamp("late"),reason,"trend-1"))
+
     def ingest(self,rows,t,source="device",status=None):
+        last_tick=self.get("heartbeat",t)
+        if t-last_tick>=1800: self.check_interruption(t)
+        self.set("heartbeat",t)
+        pending=self.get("recovery")
         active=self.active()
         cid=active["id"] if active else None
         if source=="gmg":
             self.set("grill",dict(rows=rows,status=status,t=t))
         else:
             self.set("rows",rows)
-            self.set("seen",t)
+            if rows: self.set("seen",t)
         fresh=[r for r in rows if r["v"] is not None]
         for r in rows:
             v=r["v"] if r["v"] is not None else r.get("historical")
             if v is None: continue
             stamp=r["t"]
             owner=cid if active and stamp>=active["start"] else None
+            if pending and owner and stamp>pending["last"]: owner=-cid
             if owner is None and (r["v"] is None or active):
                 prior=self.q("select id from cooks where start<=? and stop>=? and stop>=? order by stop desc limit 1",
                              (stamp,stamp,t-1800)).fetchone()
@@ -73,6 +139,7 @@ class Journal:
                     if self.q("select 1 from samples where cook=? and n=? and t=?",(owner,r["n"],stamp)).fetchone(): continue
                 elif r["v"] is None and stamp<t-900: continue
             self.q("insert or ignore into samples values(?,?,?,?,?,?)",(source,r["n"],stamp,v,owner,json.dumps(r)))
+        if pending: return self.spacing()
         if not active:
             since=max(t-900,self.get("pause",0))
             for r in fresh:
@@ -92,8 +159,11 @@ class Journal:
             if t-last>=120 and not self.get("gap"):
                 self.q("insert into events values(?,?,0,'Telemetry gap')",(cid,last))
                 self.set("gap",True)
-            if t-last>=1800:
-                self.finish(cid,last,t)
+            if t-max(last,self.get("resumed",0))>=1800:
+                if self.get("error") or (self.get("grill") or {}).get("status") in ("Unreachable · retrying","Waiting for Wi-Fi") and self.q("select 1 from samples where cook=? and n between 5 and 7 limit 1",(cid,)).fetchone():
+                    self.check_interruption(t)
+                else: self.finish(cid,last,t)
+        if self.active() and (source=="device" or fresh): self.capture(t)
         return self.spacing() if cid or fresh or self.get("plan") else max(60,self.spacing())
     def finish(self,cid,stop,now):
         data=json.loads(self.q("select info from cooks where id=?",(cid,)).fetchone()[0])
@@ -122,7 +192,7 @@ class Journal:
                     self.q("insert or ignore into samples values('gmg',?,?,?,?,?)",(r["n"],r["t"],r["v"],cid,json.dumps(r)))
         self.set("mockGrillSeeded",True)
 
-    def archive(self,title,content,existing=None):
+    def archive(self,title,content,existing=None,preview=False):
         rows=csv.reader(io.StringIO(content.lstrip("\ufeff")))
         header=next(rows)
         if not 2<=len(header)<=5: raise ValueError()
@@ -143,6 +213,8 @@ class Journal:
             if not row or max(times)<row["start"] or min(times)>row["stop"]: raise ValueError()
             before=self.db.total_changes
             known={(n,t) for n,t in self.q("select n,t from samples where cook=?",(existing,))}
+            if preview:
+                return dict(added=len(set(samples)-known),start=min(times),stop=max(times),channels=header[1:])
             self.db.executemany("insert or ignore into samples values(?,?,?,?,?,?)",
                 [(source,n,t,v,existing,"{}") for (n,t),v in samples.items() if (n,t) not in known])
             added=self.db.total_changes-before
@@ -155,7 +227,10 @@ class Journal:
         self.db.executemany("insert into samples values(?,?,?,?,?,?)",[(source,n,t,v,cid,"{}") for (n,t),v in samples.items()])
         return cid
     def detail(self,cid):
-        return dict(points=[list(r) for r in self.q("select n,t,v from samples where cook=? order by t",(cid,))],
+        return dict(predictions=[dict(r) for r in self.q("select * from predictions where cook=? order by t",(cid,))],
+                    outdoor=[dict(r) for r in self.q("select * from outdoor where cook=? order by t",(cid,))],
+                    moves=[dict(r) for r in self.q("select * from moves where cook=? order by t",(cid,))],
+                    points=[list(r) for r in self.q("select n,t,v from samples where cook=? order by t",(cid,))],
                     events=[dict(r) for r in self.q("select rowid as eventId,* from events where cook=? order by t desc,rowid desc",(cid,))],
                     photos=[r[0] for r in self.q("select img from photos where cook=?",(cid,))])
     def state(self,t):
@@ -172,7 +247,11 @@ class Journal:
         if grill and t-grill["t"]>90:
             grill.update(rows=[],status="Stale")
         add_forecasts(self,rows,t,grill)
-        return dict(positions=self.get("positions",["",""]),grill=grill,minutes=self.get("minutes",30),plan=self.get("plan"),rows=rows,cooks=cooks,now=t,seen=self.get("seen"),error=self.get("error"),next=self.get("next"),backup=self.get("backup"))
+        recovery=self.get("recovery")
+        if recovery:
+            recovery["buffered"]=self.q("select count(*) from samples where cook=?",(-recovery["id"],)).fetchone()[0]
+        tags={str(k):v for k,v in self.q("select photo,t from picture_times")}
+        return dict(photoTimes=tags,recovery=recovery,lastSetup=self.get("lastSetup",{}),weather=self.get("weatherName"),weatherStatus=self.get("weatherStatus"),positions=self.get("positions",["",""]),grill=grill,minutes=self.get("minutes",30),plan=self.get("plan"),rows=rows,cooks=cooks,now=t,seen=self.get("seen"),error=self.get("error"),next=self.get("next"),backup=self.get("backup"))
     @staticmethod
     def goals(b):
         result={}
@@ -193,6 +272,33 @@ class Journal:
     def change(self,b):
         action=b["action"]
         now=time.time()
+        if action=="recover": return self.recover(b,now)
+        if self.get("recovery") and action in ("start","end","plan","placement","event"): raise ValueError()
+        if action=="preview": return self.archive("",b["csv"],int(b["id"]),True)
+        if action=="tag":
+            photo=int(b["photoId"])
+            row=self.q("select start,stop from cooks join photos on photos.cook=cooks.id where photos.id=? and cooks.id=?",(photo,b["id"])).fetchone()
+            if not row: raise ValueError()
+            if b["t"] is None: self.q("delete from picture_times where photo=?",(photo,))
+            else:
+                if not row[0]<=b["t"]<=(row[1] or now): raise ValueError()
+                self.q("insert or replace into picture_times values(?,?)",(photo,b["t"]))
+            return photo
+        if action=="placement":
+            row=self.active()
+            n=int(b["n"])
+            if not row or row["id"]!=b["id"] or not 1<=n<=7: raise ValueError()
+            info=json.loads(row["info"])
+            setup={k:str(b.get(k,"")).strip()[:64] for k in ("role","piece","location","depth")}
+            if setup["role"] not in ("auto","food","ambient","pit","unknown"): raise ValueError()
+            setup["since"]=now
+            info.setdefault("setup",{})[str(n)]=setup
+            self.set("lastSetup",info["setup"])
+            self.q("insert into moves values(?,?,?,?)",(row["id"],n,now,json.dumps(setup)))
+            self.q("insert into events values(?,?,?,?)",(row["id"],now,n,"Placement · "+" · ".join(filter(None,[setup[k] for k in ("role","piece","location","depth")]))))
+            self.q("update cooks set info=? where id=?",(json.dumps(info),row["id"]))
+            self.capture(now)
+            return row["id"]
         if action=="merge": return self.archive("",b["csv"],int(b["id"]))
         if action=="import": return self.archive(b["title"],b["csv"])
         if action=="positions":
@@ -237,6 +343,8 @@ class Journal:
         elif action=="save":
             data=json.loads(info)
             changes=b["info"]
+            if b.get("expected") is not None and any(data.get(k)!=b["expected"].get(k) for k in changes):
+                raise ValueError("Cook was edited elsewhere")
             if "targets" in changes or "smokerGoal" in changes:
                 if stop: raise ValueError()
                 goals=self.goals(changes)
@@ -252,12 +360,17 @@ class Journal:
                         new=goals["targets"].get(str(n),[None]*3)
                         for label,x,y in zip(("Target","High alert","Low alert"),old,new):
                             record(n,label,x,y)
+            if any(k not in ("title","meat","cut","protein","equipment","recipe","rating","notes","lessons","targets","smokerGoal") for k in changes): raise ValueError()
             data.update(changes)
             if stop and (b.get("reviewed") or any(changes.get(k) for k in ("notes","lessons","rating"))):
                 data.pop("reviewAt",None)
             self.q("update cooks set info=? where id=?",(json.dumps(data),cid))
+            if not stop and "targets" in changes: self.capture(now)
             if b.get("photo","").startswith("data:image/jpeg;base64,"):
-                self.q("insert into photos(cook,img) values(?,?)",(cid,b["photo"]))
+                if not self.q("select 1 from photos where cook=? and img=?",(cid,b["photo"])).fetchone():
+                    photo_id=self.q("insert into photos(cook,img) values(?,?)",(cid,b["photo"])).lastrowid
+                    if b.get("taken") and start<=b["taken"]<=(stop or now):
+                        self.q("insert into picture_times values(?,?)",(photo_id,b["taken"]))
         elif action=="event":
             n=int(b["n"])
             note=b["note"].strip()
@@ -265,7 +378,7 @@ class Journal:
             if not start<=stamp<=(stop or now) or not note or n not in range(5): raise ValueError()
             if "eventId" in b:
                 previous=self.q("select note from events where cook=? and rowid=?",(cid,b["eventId"])).fetchone()
-                if not previous or previous[0]=="Telemetry gap" or previous[0].startswith(("Target · ","High alert · ","Low alert · ","Smoker goal · ")):
+                if not previous or ("before" in b and b["before"]!=previous[0]) or previous[0]=="Telemetry gap" or previous[0].startswith(("Placement · ","Recording resumed","Collector restarted","Target · ","High alert · ","Low alert · ","Smoker goal · ")):
                     raise ValueError()
                 self.q("update events set t=?,n=?,note=? where cook=? and rowid=?",(stamp,n,note,cid,b["eventId"]))
             else:

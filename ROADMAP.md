@@ -2,14 +2,16 @@
 
 This list tracks planned work. Check off an item only after its recovery or usage test passes on Windows.
 
+**0.2.0 test build** Windows browser tests cover chart selection, event entry, ETA display, placement, photo batches, retries, photo timing and comparison. The Windows host includes optional LAN sharing and sign-in startup. Hardware, iPhone pairing and reboot tests remain open. Outdoor logging passed a sample location lookup and simulated collection. Unchecked items include partially implemented features awaiting their full acceptance tests.
+
 ## First priority — recover an interrupted cook
 
-**Today** PitLog commits readings to SQLite during the cook. An unfinished cook stays in the database and can continue on relaunch. The collector needs to be running to record. After 30 minutes without fresh telemetry, the current logic can close a cook at its last reading. Silence alone cannot tell us whether dinner is done or the PC lost power.
+**Today** The 0.2.0 source build distinguishes a collector gap from continued polling with disconnected probes. Tests cover a forced process exit during a write, two reopens, buffered samples and the three recovery choices.
 
 **Goal** A crash, Windows restart, sleep or connection failure should leave one trustworthy record of the cook.
 
 - [ ] **Resume the same cook.** On launch, show the last saved reading and time even if the cloud is offline. Preserve the cook ID, start time, probe assignments, targets, benchmark, events, notes, photos and reminder settings.
-- [ ] **Handle uncertain endings.** Resume a short interruption automatically. After a long outage or ambiguous restart, offer Resume, Finish at last reading, or Start a separate cook. Buffer incoming readings while the user decides. Never silently merge two cooks or reopen a manually finished one.
+- [x] **Handle uncertain endings.** Resume a short interruption automatically. After a long outage or ambiguous restart, offer Resume, Finish at last reading, or Start a separate cook. Buffer incoming readings while the user decides. Never silently merge two cooks or reopen a manually finished one.
 - [ ] **Explain gaps.** Mark the interruption and recovery times by channel. Distinguish a disconnected probe from a stopped collector. Backfill only genuine timestamped readings from local storage, late telemetry or an imported archive. Leave unknown intervals visibly empty.
 - [ ] **Recover safely.** Retry each device independently, respect API limits across restarts, keep one collector per journal and avoid duplicate samples, alerts and review reminders. Never change grill settings on recovery.
 - [ ] **Offer automatic restart.** Make Windows sign-in startup and restart after a crash opt-in. Honor intentional exits and show when collection is paused.
@@ -36,8 +38,8 @@ This list tracks planned work. Check off an item only after its recovery or usag
 
 ## Add events from the chart
 
-- [ ] Right-click a live or finished cook chart, or press and hold on a touchscreen, to open a small menu with **Add event here** and the selected time. Mark the position with a vertical guide. Keep ordinary hover and drag available for reading temperatures.
-- [ ] Open the existing event editor with the selected local date and time filled in. Calculate it from the visible time range, including zoomed views and cooks spanning midnight. Keep the time fixed during live refreshes and allow corrections before saving.
+- [x] Right-click a live or finished cook chart, or press and hold on a touchscreen, to open a small menu with **Add event here** and the selected time. Mark the position with a vertical guide. Keep ordinary hover and drag available for reading temperatures.
+- [x] Open the existing event editor with the selected local date and time filled in. Calculate it from the visible time range, including zoomed views and cooks spanning midnight. Keep the time fixed during live refreshes and allow corrections before saving.
 - [ ] Save once to the cook timeline and show a marker on the chart. Cancel without creating an event. Keep the regular Add event button available.
 
 **Acceptance test** In the last-hour view, right-click 15 minutes before the latest reading. Let the chart refresh, then log a wrap. Verify the marker and timeline show the originally selected time. Repeat on a phone with a long press.
@@ -47,7 +49,7 @@ This list tracks planned work. Check off an item only after its recovery or usag
 - [ ] Put a labeled, color-matched checkbox beside each line in the legend on live, historical and comparison charts. Allow any combination of probes, pit temperatures, setpoints and comparison cooks. Keep the existing source buttons as shortcuts.
 - [ ] Make the whole label tappable and keyboard accessible. On small screens, use a compact Lines menu with the same checkboxes.
 - [ ] Update the chart scale and hover or touch readout to reflect visible lines. If all lines are hidden, show a prompt to select a line and keep the controls accessible.
-- [ ] Keep selections through live refreshes. Hiding a line must never affect data collection, stored history, alerts, forecasts or exports.
+- [x] Keep selections through live refreshes. Hiding a line must never affect data collection, stored history, alerts, forecasts or exports.
 
 **Acceptance test** Show one food probe and one ambient probe from different devices. Wait for a refresh and verify both stay visible. Hide all lines, then restore one. Confirm readings continued for every channel throughout.
 
@@ -63,7 +65,7 @@ This list tracks planned work. Check off an item only after its recovery or usag
 
 ## Probe placement and prediction accuracy
 
-- [ ] Let users optionally classify each channel by role (food, ambient, built-in pit, setpoint or unknown). Keep physical socket identity separate. Never infer a confirmed position from a socket number.
+- [x] Let users optionally classify each channel by role (food, ambient, built-in pit, setpoint or unknown). Keep physical socket identity separate. Never infer a confirmed position from a socket number.
 - [ ] For food probes, record the piece, insertion location and depth if known. For ambient probes, record rack, zone (for example back-left or front-right) and which piece they sit near. Allow several pieces and probes in one cook.
 - [ ] Suggest the last setup for that smoker, save a snapshot per cook and timestamp any moves. Replacing a probe or moving it between pieces should start a new trend segment without rewriting earlier readings.
 - [ ] Test whether pairing food probes with nearby ambient readings improves forecasts over the current pooled estimate. Keep a fallback for unknown placement or missing sensors. Keep setpoints out of measured temperatures.

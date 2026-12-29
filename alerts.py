@@ -75,12 +75,26 @@ def add_forecasts(j,rows,now,grill):
     active=j.active()
     if not active: return
     import json
-    targets=json.loads(active["info"]).get("targets",{})
+    info=json.loads(active["info"])
+    targets=info.get("targets",{})
+    setup=info.get("setup",{})
     points=list(j.q("select n,t,v from samples where cook=? and t>=? order by t",(active["id"],now-1000)))
     available={r["n"] for r in (grill or {}).get("rows",[]) if r.get("v") is not None}
     points=[p for p in points if p[0]<=4 or p[0] in available]
     for row in rows:
-        row["forecast"]=forecast(points,row,targets.get(str(row["n"]),[None])[0],now)
+        n=str(row["n"])
+        sensor=setup.get(n,{})
+        if sensor.get("role") in ("pit","ambient","unknown"):
+            row["forecast"]=dict(reason="Below target")
+            continue
+        if j.get("recovery"):
+            row["forecast"]=dict(reason="Interrupted")
+            continue
+        filtered=[p for p in points if p[1]>=sensor.get("since",0) and
+                  (p[0]<=4 or (setup.get(str(p[0]),{}).get("role") not in ("food","unknown") and
+                               p[1]>=setup.get(str(p[0]),{}).get("since",0)))]
+        reading=dict(row,label="Food") if sensor.get("role")=="food" else row
+        row["forecast"]=forecast(filtered,reading,targets.get(n,[None])[0],now)
 
 def pending(j,now,config):
     state=j.state(now)
@@ -96,6 +110,7 @@ def pending(j,now,config):
             if config["review"] and due and config["since"]<=due<=now and new("review"):
                 yield f"{cid}:review","Time for a photo and tasting notes. How did it turn out?"
             continue
+        if state.get("recovery"): continue
         for row in state["rows"]:
             n,v=row["n"],row["v"]
             if v is None: continue

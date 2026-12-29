@@ -1,3 +1,4 @@
+import extras
 import base64, time, os, threading, sqlite3, json, sys, getpass, mimetypes
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
@@ -16,7 +17,9 @@ def backup():
     if not path.exists():
         tmp=path.with_suffix(".tmp")
         dest=sqlite3.connect(tmp)
-        try: j.db.backup(dest)
+        try:
+            j.db.backup(dest)
+            if dest.execute("pragma quick_check").fetchone()[0]!="ok": raise ValueError("Invalid backup")
         finally: dest.close()
         tmp.replace(path)
         for old in sorted(folder.glob(mode+"-*.sqlite"))[:-14]: old.unlink()
@@ -91,7 +94,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control","no-store")
         self.send_header("Content-Security-Policy","default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
         self.end_headers()
-        self.wfile.write(body)
+        try: self.wfile.write(body)
+        except ConnectionError: pass
     def allowed(self):
         return self.headers.get("Host") in ("127.0.0.1:8787","localhost:8787",os.getenv("PUBLIC_HOST","invalid.invalid"))
     def do_GET(self):
@@ -107,7 +111,9 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError,IndexError): return self.send({},code=404)
             return self.send(image,"image/jpeg")
         if path.startswith("/cook/") and path[6:].isdigit():
-            with lock: data=j.detail(int(path[6:]))
+            with lock:
+                data=j.detail(int(path[6:]))
+                if self.headers.get("X-Chart")=="1": data.pop("photos",None)
             return self.send(data)
         name=path[1:] or "index.html"
         if name in ("index.html","app.js","style.css","sw.js","app.webmanifest","192.png","512.png"):
@@ -118,8 +124,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.send({},code=403)
         try:
             size=int(self.headers["Content-Length"])
+            if self.headers.get("X-Photo")=="1":
+                if not 0<size<=24000000: raise ValueError()
+                return self.send(extras.photo(self.rfile.read(size)))
             if not 0<size<=12000000: raise ValueError()
             b=json.loads(self.rfile.read(size))
+            if b["action"] in ("locate","weather"):
+                if self.client_address[0]!="127.0.0.1" or mode!="live": raise ValueError()
+                if b["action"]=="locate":
+                    locations=extras.locate(b["postal"])
+                    with lock,j.db: j.set("places",locations)
+                    return self.send([r["name"] for r in locations])
+                with lock,j.db:
+                    place=None if b["choice"] is None else j.get("places",[])[int(b["choice"])]
+                    j.set("weather",place)
+                    j.set("weatherName",place["name"] if place else None)
+                    j.set("weatherStatus","Waiting for cook" if place else None)
+                    j.set("places",[])
+                return self.send(True)
             with lock,j.db: cid=j.change(b)
             if b.get("action") in ("plan","start"): wake.set()
         except Exception: return self.send({},code=400)
@@ -131,6 +153,8 @@ if __name__=="__main__":
     folder.mkdir(exist_ok=True)
     server=ThreadingHTTPServer(("127.0.0.1",8787),Handler)
     j=Journal(folder/(mode+".db"))
+    if mode=="live":
+        with j.db: j.check_interruption(time.time(),True)
     grill=source=None
     if mode=="demo":
         with j.db:
@@ -170,6 +194,7 @@ if __name__=="__main__":
         except ImportError:
             if not source: sys.exit("Install gmg-local first. See README.")
         with j.db: j.set("grill",dict(rows=[],t=time.time(),status="Connecting" if grill else "Adapter not installed"))
+    if mode=="live": threading.Thread(target=extras.weather_worker,args=(j,lock),daemon=True).start()
     if source: threading.Thread(target=poll,daemon=True).start()
     if grill: threading.Thread(target=poll_grill,args=(grill,),daemon=True).start()
     if not source:
