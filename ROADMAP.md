@@ -34,6 +34,14 @@ This list tracks planned work. Check off an item only after its recovery or usag
 - [x] Adapt finish estimates to recent heating trends and disagreement among the GMG sensors.
 - [ ] Evaluate final target times across completed cooks and compare prediction errors by meat and cut.
 
+## Add events from the chart
+
+- [ ] Right-click a live or finished cook chart, or press and hold on a touchscreen, to open a small menu with **Add event here** and the selected time. Mark the position with a vertical guide. Keep ordinary hover and drag available for reading temperatures.
+- [ ] Open the existing event editor with the selected local date and time filled in. Calculate it from the visible time range, including zoomed views and cooks spanning midnight. Keep the time fixed during live refreshes and allow corrections before saving.
+- [ ] Save once to the cook timeline and show a marker on the chart. Cancel without creating an event. Keep the regular Add event button available.
+
+**Acceptance test** In the last-hour view, right-click 15 minutes before the latest reading. Let the chart refresh, then log a wrap. Verify the marker and timeline show the originally selected time. Repeat on a phone with a long press.
+
 ## Chart line visibility
 
 - [ ] Put a labeled, color-matched checkbox beside each line in the legend on live, historical and comparison charts. Allow any combination of probes, pit temperatures, setpoints and comparison cooks. Keep the existing source buttons as shortcuts.
