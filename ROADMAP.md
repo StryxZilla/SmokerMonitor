@@ -30,6 +30,9 @@ This list tracks planned work. Check off an item only after its recovery or usag
 - [x] Enter a local event date and time, then correct the event, channel or notes in a live or finished cook. Keep automatic records read-only.
 - [x] Label per-channel sample counts as readings saved.
 - [ ] Make adding iPhone photos easier without requiring a live connection to the PC. Support selecting several pictures and handling HEIC files.
+- [x] Inspect recorded temperatures with a floating chart readout on hover or touch.
+- [x] Adapt finish estimates to recent heating trends and disagreement among the GMG sensors.
+- [ ] Evaluate final target times across completed cooks and compare prediction errors by meat and cut.
 
 ## Next — live monitoring and access
 

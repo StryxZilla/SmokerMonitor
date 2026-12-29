@@ -51,3 +51,28 @@ class AlertTests(unittest.TestCase):
         self.assertTrue(push.deliver(j,lock,730))
         send.assert_called_with("dummy","Channel 1 reached the high alert limit.")
         self.assertFalse(push.deliver(j,lock,740))
+
+class ForecastTests(unittest.TestCase):
+    def predict(self,food,grill=()):
+        from alerts import forecast
+        pts=sorted([(n,60*i,v) for n,series in [(1,food),*grill] for i,v in enumerate(series)],key=lambda p:p[1])
+        t=60*(len(food)-1)
+        return forecast(pts,dict(n=1,v=food[-1],t=t),145,t)
+
+    def test_robust_and_adaptive(self):
+        food=list(range(100,116))
+        self.assertEqual(self.predict(food)["minutes"],30)
+        food[7]=200
+        self.assertAlmostEqual(self.predict(food)["rate"],1)
+        slowing=[100+2*i for i in range(11)]+[121,122,123,124,125]
+        self.assertLess(self.predict(slowing)["rate"],1.4)
+        self.assertNotIn("minutes",self.predict(food+[115]*5))
+
+    def test_chamber_disagreement(self):
+        food=list(range(100,116))
+        pit=[190]*16
+        fit=self.predict(food,[(5,pit),(6,[300]*16)])
+        self.assertTrue(fit["disagree"])
+        self.assertGreater(fit["minutes"],self.predict(food,[(6,[300]*16)])["minutes"])
+        self.assertEqual(fit,self.predict(food,[(5,pit),(6,[300]*16),(8,[500]*16)]))
+        self.assertNotIn("minutes",self.predict(food,[(5,[140]*16)]))

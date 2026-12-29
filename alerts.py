@@ -11,30 +11,76 @@ def chamber(state):
     rows=[r for r in grill["rows"] if r["n"] in (5,6,7) and r["v"] and -10<=now-r["t"]<=90]
     return [r for r in rows if r["n"]!=5] or rows
 
-def eta(points,row,target,heat,now):
-    t=row["t"]
-    series=[(x,v) for n,x,v in points if n==row["n"] and t-600<=x<=t]
-    def gaps(s,limit):
-        return len(s)<3 or any(b[0]-a[0]>limit for a,b in zip(s,s[1:]))
-    if gaps(series,120) or t-series[0][0]<180 or series[-1][0]!=t:
-        return math.inf
-    start,first=series[0]
-    current=row["v"]
-    rate=(current-first)*60/(t-start)
-    if rate<.08 or current>=target:
-        return math.inf
-    linear=(target-current)/rate
-    if not heat or re.search(r"\b(pit|ambient|grill|chamber|smoker|air)\b",row.get("label") or "",re.I):
-        return linear
-    traces=[[(x,v) for n,x,v in points if n==r["n"] and start<=x<=now] for r in heat]
-    if any(gaps(s,90) or s[0][0]>start+90 or now-s[-1][0]>90 for s in traces):
-        return linear
-    gap=mean(mean(v for x,v in s) for s in traces)-(current+first)/2
-    recent=mean(mean(v for x,v in s if now-x<=90) for s in traces)
-    temp=(recent+mean(r["v"] for r in heat))/2
-    if gap<5 or temp<=target:
-        return math.inf
-    return gap/rate*math.log((temp-current)/(temp-target))
+def forecast(points,row,target,now):
+    """Estimate target crossing from measured data only. Bounds are scenarios."""
+    from statistics import median
+    t,current=row.get("t"),row.get("v")
+    if current is None or t is None or not -10<=now-t<=90: return {}
+    def tail(n,end,seconds,gap):
+        out=[]
+        for channel,x,v in reversed(points):
+            if x<end-seconds: break
+            if channel!=n or x>end: continue
+            if (out[-1][0] if out else end)-x>gap: break
+            out.append((x,v))
+        return out[::-1]
+    trace=tail(row["n"],t,900,120)
+    if len(trace)<4 or trace[-1][0]!=t or t-trace[0][0]<180:
+        return dict(reason="Learning trend")
+    def slope(seconds):
+        samples=[p for p in trace if p[0]>=t-seconds]
+        # Median of separated slopes reduces sensitivity to individual spikes.
+        return median((v-u)*60/(y-x) for i,(x,u) in enumerate(samples)
+                      for y,v in samples[i+1:] if y-x>=75)
+    if not any(x<=t-75 for x,v in trace if x>=t-240): return {}
+    fast,medium,long=[slope(s) for s in (240,480,900)]
+    rate=.65*fast+.25*medium+.10*long
+    result=dict(rate=rate,source="Signals")
+    if not target or target<=current: return result
+    if re.search(r"\b(pit|ambient|grill|chamber|smoker|air)\b",row.get("label") or "",re.I):
+        return dict(result,reason="Below target")
+    if fast<.06 or rate<.06:
+        return dict(result,reason="Cooling" if fast<-.1 else "Plateau")
+    if abs(current-median(v for _,v in trace[-3:]))>max(6,abs(rate)*2):
+        return dict(result,reason="Probe changed")
+    # Use only sustained measurements. Socket and pit can differ by location.
+    temps={}
+    for n in (5,6,7):
+        data=tail(n,now,240,90)
+        if len(data)>=3 and now-data[0][0]>=120:
+            temps[n]=median(v for _,v in data)
+    pit=temps.get(5)
+    probes=[temps[n] for n in (6,7) if n in temps]
+    divergence=0
+    minutes=(target-current)/rate
+    if temps:
+        ambient=mean(probes) if probes else pit
+        if pit is not None and probes:
+            divergence=abs(ambient-pit)
+            weight=.25 if divergence>35 else .75
+            ambient=weight*ambient+(1-weight)*pit
+        spread=max(temps.values())-min(temps.values())
+        result.update(source="GMG",disagree=spread>35)
+        if ambient<=target+1:
+            return dict(result,reason="Check pit heat")
+        # Integrate exponential heating at the current inferred local slope.
+        minutes=(ambient-current)/rate*math.log1p((target-current)/(ambient-target))
+        divergence=max(divergence,spread)
+    if minutes>720: return dict(result,reason="ETA uncertain")
+    variation=abs(fast-medium)/rate+.35*abs(medium-long)/rate
+    uncertainty=min(.70,.10+.5*variation+min(.25,divergence/250)+(.15 if t-trace[0][0]<420 else 0))
+    return dict(result,minutes=minutes,early=minutes*(1-uncertainty),late=minutes*(1+uncertainty))
+
+def add_forecasts(j,rows,now,grill):
+    active=j.active()
+    if not active: return
+    import json
+    targets=json.loads(active["info"]).get("targets",{})
+    points=list(j.q("select n,t,v from samples where cook=? and t>=? order by t",(active["id"],now-1000)))
+    available={r["n"] for r in (grill or {}).get("rows",[]) if r.get("v") is not None}
+    points=[p for p in points if p[0]<=4 or p[0] in available]
+    for row in rows:
+        row["forecast"]=forecast(points,row,targets.get(str(row["n"]),[None])[0],now)
 
 def pending(j,now,config):
     state=j.state(now)
@@ -50,14 +96,13 @@ def pending(j,now,config):
             if config["review"] and due and config["since"]<=due<=now and new("review"):
                 yield f"{cid}:review","Time for a photo and tasting notes. How did it turn out?"
             continue
-        points=list(j.q("select n,t,v from samples where cook=? and t>=? order by t",(cid,now-700)))
         for row in state["rows"]:
             n,v=row["n"],row["v"]
             if v is None: continue
             target,high,low=info.get("targets",{}).get(str(n),[None]*3)
             if target and v>=target and config["target"] and new(f"{n}:target:{target}"):
                 yield f"{cid}:{n}:target:{target}",f"Channel {n} reached its target."
-            elif target and v<target and config["eta"] and new(f"{n}:eta:{target}") and new(f"{n}:target:{target}") and eta(points,row,target,heat,now)<=config["lead"]:
+            elif target and v<target and config["eta"] and new(f"{n}:eta:{target}") and new(f"{n}:target:{target}") and row.get("forecast",{}).get("minutes",math.inf)<=config["lead"]:
                 yield f"{cid}:{n}:eta:{target}",f"Channel {n} may reach its target within {config['lead']} minutes."
             for name,limit in (("high",high),("low",low)):
                 key=f"{n}:{name}:{limit}"

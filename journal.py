@@ -162,6 +162,7 @@ class Journal:
         rows=self.get("rows",[])
         for r in rows:
             if r["v"] is not None and t-r["t"]>90: r.update(v=None,status="Stale")
+        from alerts import add_forecasts
         cooks=[dict(id=i,start=s,stop=e,info=json.loads(j)) for i,s,e,j in self.q("select * from cooks order by start desc")]
         images={}
         for photo_id,cid in self.q("select id,cook from photos order by id desc"):
@@ -170,6 +171,7 @@ class Journal:
         grill=self.get("grill")
         if grill and t-grill["t"]>90:
             grill.update(rows=[],status="Stale")
+        add_forecasts(self,rows,t,grill)
         return dict(positions=self.get("positions",["",""]),grill=grill,minutes=self.get("minutes",30),plan=self.get("plan"),rows=rows,cooks=cooks,now=t,seen=self.get("seen"),error=self.get("error"),next=self.get("next"),backup=self.get("backup"))
     @staticmethod
     def goals(b):
